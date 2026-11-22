@@ -584,6 +584,11 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
         $handle = $transfer->handle;
         $request = $transfer->request;
         $body = $transfer->body;
+        // The header callback writes the transfer's buffers by reference and never captures the transfer
+        // itself: the transfer holds the handle, so capturing it would make every handle a reference cycle
+        // that outlives the call until the cycle collector runs.
+        $statusLine = &$transfer->statusLine;
+        $headers = &$transfer->headers;
 
         // One framing for the whole message: the length below decides both the upload and the headers.
         $length = RequestFraming::bodyLength($request);
@@ -610,8 +615,11 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
             CURLOPT_RETURNTRANSFER => false,
             CURLOPT_HEADER => false,
             CURLOPT_BUFFERSIZE => self::CHUNK_SIZE,
-            CURLOPT_HEADERFUNCTION => static function (CurlHandle $_handle, string $line) use ($transfer): int {
-                return ResponseHead::capture($line, $transfer->statusLine, $transfer->headers);
+            CURLOPT_HEADERFUNCTION => static function (CurlHandle $_handle, string $line) use (
+                &$statusLine,
+                &$headers,
+            ): int {
+                return ResponseHead::capture($line, $statusLine, $headers);
             },
             CURLOPT_WRITEFUNCTION => static function (CurlHandle $_handle, string $chunk) use ($body): int {
                 return $body->write($chunk);

@@ -19,6 +19,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 
 ### Fixed
 - M-http-18: `Client` refuses a request whose method is not an RFC 9110 token with a `RequestException`, before any transfer, whatever PSR-7 library built the request.
+- M-http-07: a request's cURL handle, and the request it carries, are freed when the call returns again, not at the next garbage collection; the persistent handle no longer keeps the previous request.
 
 ### Changed
 - CI: TruffleHog v3.100.0 (pinned with its `version:` input), igor-php 0.11.0 (pinned for every step of the igor job), Composer 2.11.2 and the Codecov CLI v11.3.2, each a fixed release.
