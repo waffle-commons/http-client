@@ -10,6 +10,7 @@ use Psr\Http\Message\RequestInterface;
 use Waffle\Commons\HttpClient\Client;
 use Waffle\Commons\HttpClient\Exception\NetworkException;
 use Waffle\Commons\HttpClient\Transfer;
+use WaffleTests\Commons\HttpClient\Double\LocalListener;
 
 /**
  * The real transport, with no function mock: a refused connection is a NetworkException carrying its cURL
@@ -50,6 +51,34 @@ final class ClientTransportTest extends AbstractTestCase
         $this->expectExceptionCode(CURLE_COULDNT_CONNECT);
 
         self::client()->promise(self::request())->wait();
+    }
+
+    public function testAProxyFromTheEnvironmentIsNotUsed(): void
+    {
+        $proxy = new LocalListener();
+        putenv('http_proxy=http://127.0.0.1:' . $proxy->port);
+
+        try {
+            self::client()->sendRequest(self::request());
+            static::fail('The refused port must be dialled directly.');
+        } catch (NetworkException $e) {
+            static::assertSame(CURLE_COULDNT_CONNECT, $e->getCode());
+        } finally {
+            putenv('http_proxy');
+            $proxy->stop();
+        }
+    }
+
+    public function testAProxyIsUsedOnlyWhenTheCallerSetsOne(): void
+    {
+        $proxy = new LocalListener();
+
+        $response = self::client()
+            ->withProxy('http://127.0.0.1:' . $proxy->port)
+            ->sendRequest(self::request());
+
+        static::assertSame(200, $response->getStatusCode());
+        static::assertStringStartsWith('GET ' . self::REFUSED . " HTTP/1.1\r\n", $proxy->received());
     }
 
     private static function client(): Client

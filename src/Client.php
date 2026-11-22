@@ -72,6 +72,12 @@ use Waffle\Commons\HttpClient\Security\SsrfGuard;
  * that talks to internal upstreams passes a guard with an allow-list, or opts out
  * explicitly with `ssrfGuard: null`.
  *
+ * **No ambient proxy.** `CURLOPT_PROXY` is set to an empty string on every transfer,
+ * so libcurl ignores `http_proxy` / `https_proxy` / `ALL_PROXY` in the process
+ * environment: through a proxy, the proxy resolves the target name itself and the
+ * guard's `CURLOPT_RESOLVE` pin is never the address dialled. A proxy is used only
+ * when the caller sets one with {@see self::withProxy()}.
+ *
  * Connect and total timeouts come from a {@see TimeoutPolicy} — 1 s / 10 s unless
  * {@see self::withTimeouts()} returns a copy with another one ([NET-02]). The policy
  * cannot express an infinite timeout, so a hung legacy backend never locks a worker thread.
@@ -110,6 +116,9 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
 
     private TimeoutPolicy $timeouts;
 
+    /** The proxy URL handed to `CURLOPT_PROXY`; empty disables every proxy, the environment's included. */
+    private string $proxy;
+
     private CurlMultiHandle $multiHandle;
 
     /**
@@ -131,6 +140,7 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
         }
         $this->handle = $handle;
         $this->timeouts = new TimeoutPolicy();
+        $this->proxy = '';
         // curl_multi_init() never fails (returns a CurlMultiHandle), so no guard.
         $this->multiHandle = curl_multi_init();
     }
@@ -143,6 +153,18 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
     public function withTimeouts(TimeoutPolicy $timeouts): self
     {
         return clone($this, ['timeouts' => $timeouts]);
+    }
+
+    /**
+     * A copy that sends every request through `$proxy` (a `CURLOPT_PROXY` URL such as
+     * `http://egress:3128`); an empty string restores the default, no proxy at all. The proxy
+     * resolves the target name itself, so the SSRF guard still vets the host but its
+     * `CURLOPT_RESOLVE` pin does not bind the address the proxy connects to: the proxy must
+     * enforce its own egress policy.
+     */
+    public function withProxy(string $proxy): self
+    {
+        return clone($this, ['proxy' => $proxy]);
     }
 
     /**
@@ -577,6 +599,8 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
             CURLOPT_CONNECTTIMEOUT_MS => $this->timeouts->connectMs,
             CURLOPT_TIMEOUT_MS => $this->timeouts->totalMs,
             CURLOPT_NOSIGNAL => true,
+            // No proxy from the environment: the address dialled is the one the guard pinned.
+            CURLOPT_PROXY => $this->proxy,
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
             // SEC-03: hard-restrict scheme to http(s). Blocks SSRF pivots via
