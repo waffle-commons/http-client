@@ -13,9 +13,11 @@ use Waffle\Commons\HttpClient\Exception\HttpClientException;
 use Waffle\Commons\HttpClient\Exception\NetworkException;
 use Waffle\Commons\HttpClient\Exception\RequestException;
 use Waffle\Commons\HttpClient\Exception\SsrfException;
+use Waffle\Commons\HttpClient\ResponseHead;
 use Waffle\Commons\HttpClient\Security\HostResolverInterface;
 use Waffle\Commons\HttpClient\Security\SsrfGuard;
 use Waffle\Commons\HttpClient\Transfer;
+use Waffle\Commons\HttpClient\TransferErrors;
 
 /**
  * Exercises the ASYNC-02 concurrent fan-out ({@see Client::sendRequests()}) and
@@ -23,6 +25,8 @@ use Waffle\Commons\HttpClient\Transfer;
  * multi-transfer harness.
  */
 #[CoversClass(Client::class)]
+#[CoversClass(ResponseHead::class)]
+#[CoversClass(TransferErrors::class)]
 #[CoversClass(Transfer::class)]
 final class ClientConcurrencyTest extends ConcurrencyTestCase
 {

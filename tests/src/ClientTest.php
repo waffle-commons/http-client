@@ -18,10 +18,16 @@ use Waffle\Commons\HttpClient\Exception\HttpClientException;
 use Waffle\Commons\HttpClient\Exception\NetworkException;
 use Waffle\Commons\HttpClient\Exception\RequestException;
 use Waffle\Commons\HttpClient\Exception\SsrfException;
+use Waffle\Commons\HttpClient\ResponseHead;
 use Waffle\Commons\HttpClient\Security\HostResolverInterface;
 use Waffle\Commons\HttpClient\Security\SsrfGuard;
+use Waffle\Commons\HttpClient\Transfer;
+use Waffle\Commons\HttpClient\TransferErrors;
 
 #[CoversClass(Client::class)]
+#[CoversClass(Transfer::class)]
+#[CoversClass(ResponseHead::class)]
+#[CoversClass(TransferErrors::class)]
 final class ClientTest extends AbstractTestCase
 {
     use PHPMock;

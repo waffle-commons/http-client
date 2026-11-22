@@ -25,6 +25,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - Development dependencies: PHPUnit 12.5.45, psalm 6.20.13 and igor-php `^0.11.0`. `phpunit.xml` drops `cacheResult`, the PHPUnit 12.5 default.
 - `igor.json`: `Psr\` is back among the safe namespaces, which igor's own defaults include.
 - M-http-05: `Client::CONNECT_TIMEOUT_MS` and `Client::TIMEOUT_MS`, which the client no longer reads, are `#[\Deprecated]`; use `TimeoutPolicy::DEFAULT_CONNECT_MS` and `TimeoutPolicy::DEFAULT_TOTAL_MS`.
+- M-http-07: `Client` reads the response head and maps transfer failures through two internal classes, `ResponseHead` and `TransferErrors`, and every path configures its handle from one `Transfer`; behaviour is unchanged.
 - A numeric IPv4 shorthand host (such as `127.1`) is refused as an outbound target, even without an SSRF guard.
 
 ## [0.1.0-beta7] — 2026-11

@@ -13,7 +13,6 @@ use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\StreamFactoryInterface;
-use Psr\Http\Message\StreamInterface;
 use Throwable;
 use Waffle\Commons\Contracts\HttpClient\ConcurrentClientInterface;
 use Waffle\Commons\Contracts\HttpClient\PromiseInterface;
@@ -245,7 +244,7 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
             // A CURLM_* loop failure is surfaced against the FIRST request rather
             // than silently proceeding with half-built transfers (ASYNC02-01).
             if ($status !== CURLM_OK) {
-                throw $this->mapMultiError($firstRequest, $status);
+                throw TransferErrors::ofMulti($firstRequest, $status);
             }
 
             $responses = [];
@@ -348,7 +347,7 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
             // Surface a CURLM_* loop failure instead of reading a half-driven
             // transfer's terminal result as if it had succeeded (ASYNC02-01).
             if ($status !== CURLM_OK) {
-                throw $this->mapMultiError($transfer->request, $status);
+                throw TransferErrors::ofMulti($transfer->request, $status);
             }
 
             return $this->finishTransfer($transfer);
@@ -397,23 +396,20 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
         // throws SsrfException here — fail-closed, no socket is ever opened.
         $route = $this->route($request);
 
-        $body = $this->streamFactory->createStream('');
-        $statusLine = '';
-        /** @var array<string, list<string>> $headers */
-        $headers = [];
-
-        $this->applyRequest($this->handle, $request, $route, $body, $statusLine, $headers);
+        // The persistent handle, with this call's capture buffers.
+        $transfer = new Transfer($this->handle, $request, $this->streamFactory->createStream(''));
+        $this->applyRequest($transfer, $route);
 
         [$errno, $errorMessage] = $this->execute();
         if ($errno !== CURLE_OK) {
-            throw $this->mapCurlError($request, $errno, $errorMessage);
+            throw TransferErrors::ofCurl($request, $errno, $errorMessage);
         }
 
-        if ($statusLine === '') {
+        if ($transfer->statusLine === '') {
             throw new RequestException($request, 'No HTTP status line received from the remote endpoint.');
         }
 
-        return $this->buildResponse($statusLine, $headers, $body);
+        return ResponseHead::build($this->responseFactory, $transfer->statusLine, $transfer->headers, $transfer->body);
     }
 
     /**
@@ -438,7 +434,7 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
         }
 
         $transfer = new Transfer($handle, $request, $this->streamFactory->createStream(''));
-        $this->applyRequest($handle, $request, $route, $transfer->body, $transfer->statusLine, $transfer->headers);
+        $this->applyRequest($transfer, $route);
 
         return $transfer;
     }
@@ -456,14 +452,14 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
         // mixed-typed by-ref out-param) needed (POLICY-05).
         $errno = curl_errno($transfer->handle);
         if ($errno !== CURLE_OK) {
-            throw $this->mapCurlError($transfer->request, $errno, curl_error($transfer->handle));
+            throw TransferErrors::ofCurl($transfer->request, $errno, curl_error($transfer->handle));
         }
 
         if ($transfer->statusLine === '') {
             throw new RequestException($transfer->request, 'No HTTP status line received from the remote endpoint.');
         }
 
-        return $this->buildResponse($transfer->statusLine, $transfer->headers, $transfer->body);
+        return ResponseHead::build($this->responseFactory, $transfer->statusLine, $transfer->headers, $transfer->body);
     }
 
     /**
@@ -473,7 +469,7 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
     private function outcomeOf(Transfer $transfer, int $status): ResponseInterface|ClientExceptionInterface
     {
         if ($status !== CURLM_OK) {
-            return $this->mapMultiError($transfer->request, $status);
+            return TransferErrors::ofMulti($transfer->request, $status);
         }
 
         try {
@@ -579,17 +575,16 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
     }
 
     /**
-     * @param array{url: string, pins: list<string>} $route   {@see self::route()}.
-     * @param array<string, list<string>>            $headers
+     * Configure `$transfer`'s handle for its request; libcurl fills the transfer's capture buffers.
+     *
+     * @param array{url: string, pins: list<string>} $route {@see self::route()}.
      */
-    private function applyRequest(
-        CurlHandle $handle,
-        RequestInterface $request,
-        array $route,
-        StreamInterface $body,
-        string &$statusLine,
-        array &$headers,
-    ): void {
+    private function applyRequest(Transfer $transfer, array $route): void
+    {
+        $handle = $transfer->handle;
+        $request = $transfer->request;
+        $body = $transfer->body;
+
         // One framing for the whole message: the length below decides both the upload and the headers.
         $length = RequestFraming::bodyLength($request);
 
@@ -615,11 +610,8 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
             CURLOPT_RETURNTRANSFER => false,
             CURLOPT_HEADER => false,
             CURLOPT_BUFFERSIZE => self::CHUNK_SIZE,
-            CURLOPT_HEADERFUNCTION => static function (CurlHandle $_handle, string $line) use (
-                &$statusLine,
-                &$headers,
-            ): int {
-                return self::onHeader($line, $statusLine, $headers);
+            CURLOPT_HEADERFUNCTION => static function (CurlHandle $_handle, string $line) use ($transfer): int {
+                return ResponseHead::capture($line, $transfer->statusLine, $transfer->headers);
             },
             CURLOPT_WRITEFUNCTION => static function (CurlHandle $_handle, string $chunk) use ($body): int {
                 return $body->write($chunk);
@@ -683,74 +675,6 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
         }
     }
 
-    /**
-     * Header callback invoked by libcurl, one line at a time.
-     *
-     * @param array<string, list<string>> $headers
-     */
-    private static function onHeader(string $line, string &$statusLine, array &$headers): int
-    {
-        $length = strlen($line);
-        $trimmed = rtrim($line, "\r\n");
-
-        if ($trimmed === '') {
-            return $length;
-        }
-
-        if (str_starts_with($trimmed, 'HTTP/')) {
-            $statusLine = $trimmed;
-            $headers = [];
-            return $length;
-        }
-
-        $colon = strpos($trimmed, ':');
-        if ($colon === false) {
-            return $length;
-        }
-
-        $name = strtolower(mb_trim(substr($trimmed, 0, $colon)));
-        $value = mb_trim(substr($trimmed, $colon + 1));
-
-        $headers[$name] ??= [];
-        $headers[$name][] = $value;
-
-        return $length;
-    }
-
-    /**
-     * @param array<string, list<string>> $headers
-     */
-    private function buildResponse(string $statusLine, array $headers, StreamInterface $body): ResponseInterface
-    {
-        [$protocolVersion, $statusCode, $reason] = $this->parseStatusLine($statusLine);
-
-        $response = $this->responseFactory->createResponse($statusCode, $reason)->withProtocolVersion($protocolVersion);
-
-        foreach ($headers as $name => $values) {
-            foreach ($values as $value) {
-                $response = $response->withAddedHeader($name, $value);
-            }
-        }
-
-        $body->rewind();
-
-        return $response->withBody($body);
-    }
-
-    /**
-     * @return array{0: string, 1: int, 2: string}
-     */
-    private function parseStatusLine(string $line): array
-    {
-        $parts = explode(' ', $line, 3);
-        $protocol = $parts[0];
-        $version = str_starts_with($protocol, 'HTTP/') ? substr($protocol, 5) : '1.1';
-        $code = (int) ($parts[1] ?? 0);
-        $reason = $parts[2] ?? '';
-
-        return [$version, $code, $reason];
-    }
-
     private function resolveHttpVersion(string $protocolVersion): int
     {
         return match ($protocolVersion) {
@@ -758,42 +682,5 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
             '2.0', '2' => CURL_HTTP_VERSION_2_0,
             default => CURL_HTTP_VERSION_1_1,
         };
-    }
-
-    private function mapCurlError(RequestInterface $request, int $errno, string $message): HttpClientException
-    {
-        $networkErrnos = [
-            CURLE_COULDNT_RESOLVE_PROXY,
-            CURLE_COULDNT_RESOLVE_HOST,
-            CURLE_COULDNT_CONNECT,
-            CURLE_OPERATION_TIMEOUTED,
-            CURLE_SSL_CONNECT_ERROR,
-            CURLE_GOT_NOTHING,
-            CURLE_SEND_ERROR,
-            CURLE_RECV_ERROR,
-            CURLE_PARTIAL_FILE,
-        ];
-
-        $description = $message !== '' ? $message : 'cURL error #' . $errno;
-
-        if (in_array($errno, $networkErrnos, true)) {
-            return new NetworkException($request, $description, $errno);
-        }
-
-        return new RequestException($request, $description, $errno);
-    }
-
-    /**
-     * Map a non-OK `curl_multi_exec()` terminal status to a transport-layer
-     * failure. A `CURLM_*` code means the multi loop itself broke down (out of
-     * memory, bad handle, internal error) — there is no usable per-handle result,
-     * so the whole batch fails as a {@see NetworkException} rather than being read
-     * as if the transfers had completed (ASYNC02-01).
-     */
-    private function mapMultiError(RequestInterface $request, int $status): NetworkException
-    {
-        $message = curl_multi_strerror($status) ?? 'cURL multi handle failure #' . $status;
-
-        return new NetworkException($request, $message, CURLE_RECV_ERROR);
     }
 }
