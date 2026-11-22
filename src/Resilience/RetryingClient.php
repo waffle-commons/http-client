@@ -145,7 +145,7 @@ final readonly class RetryingClient implements ClientInterface, SettlingClientIn
             $outcome instanceof ResponseInterface
             && in_array($outcome->getStatusCode(), RetryPolicy::RETRYABLE_STATUSES, true)
         ) {
-            $delay = self::retryAfterMs($outcome) ?? $this->backoff($attempt);
+            $delay = $this->retryAfterMs($outcome) ?? $this->backoff($attempt);
         } else {
             return null;
         }
@@ -180,13 +180,21 @@ final readonly class RetryingClient implements ClientInterface, SettlingClientIn
         usleep($milliseconds * 1000);
     }
 
-    private static function retryAfterMs(ResponseInterface $response): ?int
+    /**
+     * The numeric `Retry-After` in milliseconds. The seconds are clamped to one past the budget before they are
+     * converted, so a huge value is a wait the budget refuses rather than an integer overflow.
+     */
+    private function retryAfterMs(ResponseInterface $response): ?int
     {
         $value = $response->getHeaderLine('Retry-After');
         if ($value === '' || !ctype_digit($value)) {
             return null;
         }
 
-        return (int) $value * 1000;
+        $ceiling = intdiv($this->policy->budgetMs, 1000) + 1;
+        $digits = ltrim($value, '0');
+        $seconds = strlen($digits) > strlen((string) $ceiling) ? $ceiling : min((int) $digits, $ceiling);
+
+        return $seconds * 1000;
     }
 }

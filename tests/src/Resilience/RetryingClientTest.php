@@ -105,6 +105,29 @@ final class RetryingClientTest extends AbstractTestCase
         static::assertSame([], $this->waits);
     }
 
+    /** @return iterable<string, array{string}> */
+    public static function hugeRetryAfters(): iterable
+    {
+        yield 'past the integer range once in milliseconds' => ['9300000000000000'];
+        yield 'twenty digits' => ['99999999999999999999'];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('hugeRetryAfters')]
+    public function testAHugeRetryAfterIsAWaitBeyondTheBudget(string $seconds): void
+    {
+        $single = new ScriptedClient([self::response(503)->withHeader('Retry-After', $seconds), self::response(200)]);
+        $batch = new ScriptedSettlingClient([
+            'https://a.example.com/' => [self::response(503)->withHeader('Retry-After', $seconds), self::response(200)],
+        ]);
+
+        static::assertSame(503, $this->client($single)->sendRequest(self::request())->getStatusCode());
+        static::assertSame(
+            ['a' => 503],
+            self::summary($this->client($batch)->settleRequests(['a' => self::requestTo('https://a.example.com/')])),
+        );
+        static::assertSame([], $this->waits);
+    }
+
     public function testAFailureIsThrownWhenTheBudgetLeavesNoRoom(): void
     {
         $inner = new ScriptedClient([self::failure(), self::response(200)]);

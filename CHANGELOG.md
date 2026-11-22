@@ -15,6 +15,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-A01-03 (MEDIUM, http-client).
 - S-A01-05 (MEDIUM, http-client).
 - S-A06-03 (MEDIUM, http-client).
+- S-A10-02 (LOW, http-client).
 
 ### Fixed
 - M-http-18: `Client` refuses a request whose method is not an RFC 9110 token with a `RequestException`, before any transfer, whatever PSR-7 library built the request.
