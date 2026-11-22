@@ -128,6 +128,35 @@ final class RetryingClientTest extends AbstractTestCase
         static::assertSame([], $this->waits);
     }
 
+    public function testABudgetOfADayIsAccepted(): void
+    {
+        $policy = new RetryPolicy(budgetMs: RetryingClient::MAX_BUDGET_MS);
+
+        static::assertSame(
+            200,
+            new RetryingClient(new ScriptedClient([self::response(200)]), $policy)
+                ->withPolicy($policy)
+                ->sendRequest(self::request())
+                ->getStatusCode(),
+        );
+    }
+
+    public function testABudgetAboveADayIsRefusedAtConstruction(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        new RetryingClient(new ScriptedClient([]), new RetryPolicy(budgetMs: PHP_INT_MAX));
+    }
+
+    public function testABudgetAboveADayIsRefusedByTheWither(): void
+    {
+        $client = new RetryingClient(new ScriptedClient([]));
+
+        $this->expectException(\InvalidArgumentException::class);
+
+        $client->withPolicy(new RetryPolicy(budgetMs: 86_400_001));
+    }
+
     public function testAFailureIsThrownWhenTheBudgetLeavesNoRoom(): void
     {
         $inner = new ScriptedClient([self::failure(), self::response(200)]);
