@@ -29,6 +29,7 @@ use Waffle\Commons\HttpClient\Exception\HttpClientException;
 use Waffle\Commons\HttpClient\Exception\NetworkException;
 use Waffle\Commons\HttpClient\Exception\RequestException;
 use Waffle\Commons\HttpClient\Promise\Promise;
+use Waffle\Commons\HttpClient\Security\OutboundTarget;
 use Waffle\Commons\HttpClient\Security\SsrfGuard;
 
 /**
@@ -361,14 +362,14 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
         // SEC-02: resolve + validate the target host (and obtain CURLOPT_RESOLVE
         // pins) BEFORE any allocation or transfer. A non-public resolution
         // throws SsrfException here — fail-closed, no socket is ever opened.
-        $resolvePins = $this->ssrfGuard?->resolvePins($request) ?? [];
+        $route = $this->route($request);
 
         $body = $this->streamFactory->createStream('');
         $statusLine = '';
         /** @var array<string, list<string>> $headers */
         $headers = [];
 
-        $this->applyRequest($this->handle, $request, $resolvePins, $body, $statusLine, $headers);
+        $this->applyRequest($this->handle, $request, $route, $body, $statusLine, $headers);
 
         [$errno, $errorMessage] = $this->execute();
         if ($errno !== CURLE_OK) {
@@ -396,7 +397,7 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
     private function prepareTransfer(RequestInterface $request): Transfer
     {
         // SEC-02: resolve + validate the target host BEFORE allocating the handle.
-        $resolvePins = $this->ssrfGuard?->resolvePins($request) ?? [];
+        $route = $this->route($request);
 
         $handle = curl_init();
         if (!$handle instanceof CurlHandle) {
@@ -404,14 +405,7 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
         }
 
         $transfer = new Transfer($handle, $request, $this->streamFactory->createStream(''));
-        $this->applyRequest(
-            $handle,
-            $request,
-            $resolvePins,
-            $transfer->body,
-            $transfer->statusLine,
-            $transfer->headers,
-        );
+        $this->applyRequest($handle, $request, $route, $transfer->body, $transfer->statusLine, $transfer->headers);
 
         return $transfer;
     }
@@ -529,13 +523,30 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
     }
 
     /**
-     * @param list<string>                $resolvePins SEC-02 `CURLOPT_RESOLVE` pins (`host:port:ip`).
-     * @param array<string, list<string>> $headers
+     * Where the transfer goes: the URL built around the request's canonical host and, with a guard, the
+     * SEC-02 `CURLOPT_RESOLVE` pins for that same host. One {@see OutboundTarget} feeds both, so the host
+     * the guard checks is the host cURL contacts.
+     *
+     * @return array{url: string, pins: list<string>}
+     *
+     * @throws RequestException When the request cannot be handed to cURL as it is checked.
+     * @throws \Waffle\Commons\HttpClient\Exception\SsrfException When the guard rejects the target host.
+     */
+    private function route(RequestInterface $request): array
+    {
+        $target = OutboundTarget::of($request);
+
+        return ['url' => $target->url, 'pins' => $this->ssrfGuard?->resolvePins($request, $target) ?? []];
+    }
+
+    /**
+     * @param array{url: string, pins: list<string>} $route   {@see self::route()}.
+     * @param array<string, list<string>>            $headers
      */
     private function applyRequest(
         CurlHandle $handle,
         RequestInterface $request,
-        array $resolvePins,
+        array $route,
         StreamInterface $body,
         string &$statusLine,
         array &$headers,
@@ -544,7 +555,7 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
         $length = RequestFraming::bodyLength($request);
 
         $options = [
-            CURLOPT_URL => (string) $request->getUri(),
+            CURLOPT_URL => $route['url'],
             CURLOPT_CUSTOMREQUEST => $request->getMethod(),
             CURLOPT_HTTP_VERSION => $this->resolveHttpVersion($request->getProtocolVersion()),
             CURLOPT_HTTPHEADER => RequestFraming::headerLines($request, $length),
@@ -576,8 +587,8 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
 
         // SEC-02: pin the validated IP(s) so the transport connects to exactly
         // the address the guard vetted — closing the DNS-rebinding / TOCTOU gap.
-        if ($resolvePins !== []) {
-            $options[CURLOPT_RESOLVE] = $resolvePins;
+        if ($route['pins'] !== []) {
+            $options[CURLOPT_RESOLVE] = $route['pins'];
         }
 
         curl_setopt_array($handle, $options);
