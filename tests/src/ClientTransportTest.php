@@ -81,6 +81,23 @@ final class ClientTransportTest extends AbstractTestCase
         static::assertStringStartsWith('GET ' . self::REFUSED . " HTTP/1.1\r\n", $proxy->received());
     }
 
+    public function testAnExplicitProxyIsNotBypassedByTheEnvironmentNoProxy(): void
+    {
+        $proxy = new LocalListener();
+        putenv('no_proxy=*');
+
+        try {
+            $response = self::client()
+                ->withProxy('http://127.0.0.1:' . $proxy->port)
+                ->sendRequest(self::request());
+        } finally {
+            putenv('no_proxy');
+        }
+
+        static::assertSame(200, $response->getStatusCode());
+        static::assertStringStartsWith('GET ' . self::REFUSED . " HTTP/1.1\r\n", $proxy->received());
+    }
+
     public function testTheFormerTimeoutCeilingsAreDeprecated(): void
     {
         static::assertTrue(new \ReflectionClassConstant(Client::class, 'CONNECT_TIMEOUT_MS')->isDeprecated());

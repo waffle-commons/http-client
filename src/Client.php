@@ -75,7 +75,8 @@ use Waffle\Commons\HttpClient\Security\SsrfGuard;
  * so libcurl ignores `http_proxy` / `https_proxy` / `ALL_PROXY` in the process
  * environment: through a proxy, the proxy resolves the target name itself and the
  * guard's `CURLOPT_RESOLVE` pin is never the address dialled. A proxy is used only
- * when the caller sets one with {@see self::withProxy()}.
+ * when the caller sets one with {@see self::withProxy()}, and `CURLOPT_NOPROXY` is empty so a
+ * `no_proxy` in the environment cannot bypass it.
  *
  * Connect and total timeouts come from a {@see TimeoutPolicy} — 1 s / 10 s unless
  * {@see self::withTimeouts()} returns a copy with another one ([NET-02]). The policy
@@ -603,6 +604,8 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
             CURLOPT_NOSIGNAL => true,
             // No proxy from the environment: the address dialled is the one the guard pinned.
             CURLOPT_PROXY => $this->proxy,
+            // And no proxy bypass from the environment: a `no_proxy` there cannot route around the caller's proxy.
+            CURLOPT_NOPROXY => '',
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
             // SEC-03: hard-restrict scheme to http(s). Blocks SSRF pivots via
