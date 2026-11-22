@@ -19,6 +19,7 @@ use Waffle\Commons\Contracts\HttpClient\PromiseInterface;
 use Waffle\Commons\Contracts\HttpClient\SettlingClientInterface;
 use Waffle\Commons\Contracts\RateLimit\Exception\StateStorageExceptionInterface;
 use Waffle\Commons\HttpClient\Exception\CircuitOpenException;
+use Waffle\Commons\HttpClient\Security\OutboundTarget;
 
 /**
  * A circuit breaker around any PSR-18 client ([NET-03], RFC-024 §3.2). Stateless: the circuit lives in the
@@ -225,8 +226,8 @@ final readonly class CircuitBreakerClient implements ClientInterface, SettlingCl
     private function circuitOf(RequestInterface $request): string
     {
         $uri = $request->getUri();
-        $scheme = $uri->getScheme() === '' ? 'http' : $uri->getScheme();
-        $port = $uri->getPort() ?? ($scheme === 'https' ? 443 : 80);
+        $scheme = $uri->getScheme() === '' ? 'http' : strtolower($uri->getScheme());
+        $port = $uri->getPort() ?? OutboundTarget::defaultPort($scheme);
         $origin = $scheme . '://' . $uri->getHost() . ':' . $port;
 
         $group = $this->group === null ? '' : ($this->group)($request);

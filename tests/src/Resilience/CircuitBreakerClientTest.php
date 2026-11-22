@@ -27,6 +27,7 @@ use Waffle\Commons\HttpClient\Resilience\CircuitBreakerClient;
 use Waffle\Commons\HttpClient\Resilience\CircuitObservers;
 use Waffle\Commons\HttpClient\Resilience\RetryingClient;
 use WaffleTests\Commons\HttpClient\AbstractTestCase;
+use WaffleTests\Commons\HttpClient\Double\RawUri;
 
 #[CoversClass(CircuitBreakerClient::class)]
 #[CoversClass(CircuitObservers::class)]
@@ -167,6 +168,20 @@ final class CircuitBreakerClientTest extends AbstractTestCase
             'GET',
             '//example.com/',
         ));
+    }
+
+    public function testTheCircuitKeyReadsTheSchemeAsTheTransportDoes(): void
+    {
+        $storage = new RecordingCircuitStorage(['https://api.example.com:443']);
+        $request = self::request()->withUri(new RawUri('HTTPS', 'api.example.com', null, '/orders'));
+
+        $this->expectException(CircuitOpenException::class);
+
+        try {
+            new CircuitBreakerClient(new ScriptedClient([]), $storage)->sendRequest($request);
+        } finally {
+            static::assertSame(['https://api.example.com:443'], $storage->acquired);
+        }
     }
 
     public function testABatchSendsTheAdmittedRequestsTogetherAndSettlesTheRefusedOnes(): void

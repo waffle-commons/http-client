@@ -26,6 +26,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - `igor.json`: `Psr\` is back among the safe namespaces, which igor's own defaults include.
 - M-http-05: `Client::CONNECT_TIMEOUT_MS` and `Client::TIMEOUT_MS`, which the client no longer reads, are `#[\Deprecated]`; use `TimeoutPolicy::DEFAULT_CONNECT_MS` and `TimeoutPolicy::DEFAULT_TOTAL_MS`.
 - M-http-07: `Client` reads the response head and maps transfer failures through two internal classes, `ResponseHead` and `TransferErrors`, and every path configures its handle from one `Transfer`; behaviour is unchanged.
+- M-http-20: the scheme-to-default-port rule lives in one place, which the SSRF pin and the circuit key share; the circuit key reads the scheme case-insensitively, as the transport does.
 - A numeric IPv4 shorthand host (such as `127.1`) is refused as an outbound target, even without an SSRF guard.
 
 ## [0.1.0-beta7] — 2026-11

@@ -136,6 +136,14 @@ final class OutboundTargetTest extends TestCase
         }
     }
 
+    public function testTheDefaultPortFollowsTheScheme(): void
+    {
+        static::assertSame(443, OutboundTarget::defaultPort('https'));
+        static::assertSame(443, OutboundTarget::defaultPort('HTTPS'));
+        static::assertSame(80, OutboundTarget::defaultPort('http'));
+        static::assertSame(80, OutboundTarget::defaultPort(''));
+    }
+
     public function testANonAsciiNameIsRefusedWithoutIdnSupport(): void
     {
         $this->expectException(RequestException::class);

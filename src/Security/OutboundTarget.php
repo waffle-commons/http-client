@@ -99,7 +99,16 @@ final readonly class OutboundTarget
 
         $url = ($scheme !== '' ? $scheme . ':' : '') . '//' . $authority . $path . ($query !== '' ? '?' . $query : '');
 
-        return new self($host, $bareHost, $isLiteral, $port ?? ($scheme === 'https' ? 443 : 80), $url);
+        return new self($host, $bareHost, $isLiteral, $port ?? self::defaultPort($scheme), $url);
+    }
+
+    /**
+     * The port a URI without one contacts: 443 for `https`, 80 otherwise (the client speaks only http and
+     * https, and a URI without a scheme goes out as http). The scheme is compared case-insensitively.
+     */
+    public static function defaultPort(string $scheme): int
+    {
+        return strtolower($scheme) === 'https' ? 443 : 80;
     }
 
     /**
