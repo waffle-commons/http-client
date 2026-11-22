@@ -22,6 +22,9 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - M-http-07: a request's cURL handle, and the request it carries, are freed when the call returns again, not at the next garbage collection; the persistent handle no longer keeps the previous request.
 
 ### Changed
+- Migration: the SSRF guard is on by default. Pass `ssrfGuard: null` to opt out, or an `SsrfGuard` with an allow-list for private upstreams.
+- Migration: proxy settings from the environment are ignored. Use `Client::withProxy()`.
+- Migration: only 502, 503 and 504 count as circuit-breaker failures. Use `CircuitBreakerClient::withFailureStatuses()` to widen the set, `withCircuitGroup()` to split a circuit.
 - CI: TruffleHog v3.100.0 (pinned with its `version:` input), igor-php 0.11.0 (pinned for every step of the igor job), Composer 2.11.2 and the Codecov CLI v11.3.2, each a fixed release.
 - Development dependencies: PHPUnit 12.5.45, psalm 6.20.13 and igor-php `^0.11.0`. `phpunit.xml` drops `cacheResult`, the PHPUnit 12.5 default.
 - `igor.json`: `Psr\` is back among the safe namespaces, which igor's own defaults include.
