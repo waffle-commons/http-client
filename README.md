@@ -92,7 +92,7 @@ The client enforces a minimum security baseline that callers cannot lower:
 ## 🐘 PHP 8.5 features used
 
 - **`final readonly class Client`** with promoted constructor properties.
-- **Typed integer constants** for every timeout/chunk-size value (`CONNECT_TIMEOUT_MS`, `TIMEOUT_MS`, `CHUNK_SIZE`).
+- **Typed integer constants** (`CHUNK_SIZE`); the former timeout ceilings `CONNECT_TIMEOUT_MS` and `TIMEOUT_MS` are `#[\Deprecated]` since `0.1.0-beta8`: use `TimeoutPolicy::DEFAULT_CONNECT_MS` and `TimeoutPolicy::DEFAULT_TOTAL_MS`.
 - **`#[\Override]`** on the PSR-18 implementation method.
 - **`match`** expression for HTTP-version negotiation.
 

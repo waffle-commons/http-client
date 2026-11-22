@@ -86,14 +86,16 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
 {
     /**
      * The former connect ceiling (ms). The client no longer reads it: {@see TimeoutPolicy::DEFAULT_CONNECT_MS}
-     * replaced it in 0.1.0-beta7; a candidate for the beta8 deprecation pass.
+     * replaced it in 0.1.0-beta7.
      */
+    #[\Deprecated(message: 'use TimeoutPolicy::DEFAULT_CONNECT_MS', since: '0.1.0-beta8')]
     public const int CONNECT_TIMEOUT_MS = 1000;
 
     /**
      * The former total ceiling (ms). The client no longer reads it: {@see TimeoutPolicy::DEFAULT_TOTAL_MS}
-     * replaced it in 0.1.0-beta7; a candidate for the beta8 deprecation pass.
+     * replaced it in 0.1.0-beta7.
      */
+    #[\Deprecated(message: 'use TimeoutPolicy::DEFAULT_TOTAL_MS', since: '0.1.0-beta8')]
     public const int TIMEOUT_MS = 10_000;
 
     /** Body streaming chunk size (bytes), used for both upload and download. */

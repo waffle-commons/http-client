@@ -81,6 +81,13 @@ final class ClientTransportTest extends AbstractTestCase
         static::assertStringStartsWith('GET ' . self::REFUSED . " HTTP/1.1\r\n", $proxy->received());
     }
 
+    public function testTheFormerTimeoutCeilingsAreDeprecated(): void
+    {
+        static::assertTrue(new \ReflectionClassConstant(Client::class, 'CONNECT_TIMEOUT_MS')->isDeprecated());
+        static::assertTrue(new \ReflectionClassConstant(Client::class, 'TIMEOUT_MS')->isDeprecated());
+        static::assertFalse(new \ReflectionClassConstant(Client::class, 'CHUNK_SIZE')->isDeprecated());
+    }
+
     private static function client(): Client
     {
         $factory = new Psr17Factory();
