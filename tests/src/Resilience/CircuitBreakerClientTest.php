@@ -111,11 +111,11 @@ final class CircuitBreakerClientTest extends AbstractTestCase
             'to' => 'open',
         ]);
         $metrics->expects($this->exactly(2))->method('gauge');
-        $inner = new ScriptedClient([new Psr17Factory()->createResponse(500)]);
+        $inner = new ScriptedClient([new Psr17Factory()->createResponse(503)]);
 
         $client = new CircuitBreakerClient($inner, $storage, observers: new CircuitObservers($events, $metrics));
 
-        static::assertSame(500, $client->sendRequest(self::request())->getStatusCode());
+        static::assertSame(503, $client->sendRequest(self::request())->getStatusCode());
     }
 
     public function testAnUnavailableStorageBehavesAsClosed(): void
@@ -221,7 +221,7 @@ final class CircuitBreakerClientTest extends AbstractTestCase
         $storage = new RecordingCircuitStorage(['https://b.example.com:443']);
         $inner = new ScriptedSettlingClient([
             'https://a.example.com/' => [self::response(200)],
-            'https://c.example.com/' => [self::response(500)],
+            'https://c.example.com/' => [self::response(504)],
         ]);
 
         try {
@@ -242,6 +242,80 @@ final class CircuitBreakerClientTest extends AbstractTestCase
             ],
             $storage->recorded,
         );
+    }
+
+    public function testOnlyAGatewayFailureCountsAgainstTheUpstreamByDefault(): void
+    {
+        $storage = new RecordingCircuitStorage();
+        $inner = new ScriptedSettlingClient([
+            'https://a.example.com/' => [self::response(500)],
+            'https://b.example.com/' => [self::response(501)],
+            'https://c.example.com/' => [self::response(502)],
+            'https://d.example.com/' => [self::response(503)],
+            'https://e.example.com/' => [self::response(504)],
+            'https://f.example.com/' => [self::response(505)],
+        ]);
+
+        new CircuitBreakerClient($inner, $storage)->settleRequests([
+            self::requestTo('https://a.example.com/'),
+            self::requestTo('https://b.example.com/'),
+            self::requestTo('https://c.example.com/'),
+            self::requestTo('https://d.example.com/'),
+            self::requestTo('https://e.example.com/'),
+            self::requestTo('https://f.example.com/'),
+        ]);
+
+        static::assertSame(
+            [
+                ['https://a.example.com:443', true],
+                ['https://b.example.com:443', true],
+                ['https://c.example.com:443', false],
+                ['https://d.example.com:443', false],
+                ['https://e.example.com:443', false],
+                ['https://f.example.com:443', true],
+            ],
+            $storage->recorded,
+        );
+    }
+
+    public function testTheCountedStatusesCanBeChosen(): void
+    {
+        $storage = new RecordingCircuitStorage();
+        $inner = new ScriptedClient([self::response(500), self::response(503)]);
+        $client = new CircuitBreakerClient($inner, $storage)->withFailureStatuses(500);
+
+        $client->sendRequest(self::request());
+        $client->sendRequest(self::request());
+
+        static::assertSame(
+            [
+                ['https://api.example.com:443', false],
+                ['https://api.example.com:443', true],
+            ],
+            $storage->recorded,
+        );
+    }
+
+    public function testACircuitGroupSplitsOneOriginIntoSeveralCircuits(): void
+    {
+        $storage = new RecordingCircuitStorage(['https://api.example.com:443 reports']);
+        $inner = new ScriptedClient([self::response(200)]);
+        $client = new CircuitBreakerClient($inner, $storage)->withCircuitGroup(
+            static fn(RequestInterface $request): string => str_starts_with($request->getUri()->getPath(), '/reports')
+                ? 'reports'
+                : '',
+        );
+
+        $outcomes = $client->settleRequests([
+            'orders' => self::requestTo('https://api.example.com/orders'),
+            'reports' => self::requestTo('https://api.example.com/reports/1'),
+        ]);
+
+        static::assertInstanceOf(ResponseInterface::class, $outcomes['orders'] ?? null);
+        static::assertInstanceOf(CircuitOpenException::class, $outcomes['reports'] ?? null);
+        static::assertStringContainsString('https://api.example.com:443 reports', $outcomes['reports']->getMessage());
+        static::assertSame(['https://api.example.com:443', 'https://api.example.com:443 reports'], $storage->acquired);
+        static::assertSame([['https://api.example.com:443', true]], $storage->recorded);
     }
 
     public function testAFailFastBatchReturnsEveryResponseWhenNothingFailed(): void
