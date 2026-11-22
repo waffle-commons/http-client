@@ -118,6 +118,40 @@ final class ClientTargetTest extends AbstractTestCase
         static::assertStringContainsString("\r\nHost: localhost:{$listener->port}\r\n", $listener->received());
     }
 
+    /** @return iterable<string, array{string}> */
+    public static function invalidMethods(): iterable
+    {
+        yield 'empty' => [''];
+        yield 'space' => ['GET /other'];
+        yield 'line break' => ["GET\r\nX-Extra: 1"];
+        yield 'separator' => ['GE(T)'];
+    }
+
+    #[DataProvider('invalidMethods')]
+    public function testAMethodThatIsNotATokenIsRefusedBeforeTheTransfer(string $method): void
+    {
+        $listener = new LocalListener();
+        $request = self::request('localhost', $listener->port)->withMethod($method);
+
+        try {
+            self::client()->sendRequest($request);
+            static::fail('The method must be refused.');
+        } catch (RequestException $e) {
+            static::assertSame($request, $e->getRequest());
+        } finally {
+            $listener->stop();
+        }
+    }
+
+    public function testAMethodTokenIsSentAsGiven(): void
+    {
+        $listener = new LocalListener();
+
+        self::client()->sendRequest(self::request('localhost', $listener->port)->withMethod('PURGE'));
+
+        static::assertStringStartsWith("PURGE /probe HTTP/1.1\r\n", $listener->received());
+    }
+
     private static function client(): Client
     {
         $factory = new Psr17Factory();

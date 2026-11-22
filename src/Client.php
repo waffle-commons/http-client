@@ -100,6 +100,9 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
      */
     private const int SELECT_BACKOFF_US = 100;
 
+    /** An RFC 9110 §9.1 method: a token (§5.6.2). */
+    private const string METHOD_PATTERN = "~^[!#$%&'*+\\-.^_`|\\~0-9A-Za-z]+$~D";
+
     private CurlHandle $handle;
 
     private TimeoutPolicy $timeouts;
@@ -523,7 +526,7 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
     }
 
     /**
-     * Where the transfer goes: the URL built around the request's canonical host and, with a guard, the
+     * Where the transfer goes, once the method is known to be a token: the URL built around the request's canonical host and, with a guard, the
      * SEC-02 `CURLOPT_RESOLVE` pins for that same host. One {@see OutboundTarget} feeds both, so the host
      * the guard checks is the host cURL contacts.
      *
@@ -534,6 +537,12 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
      */
     private function route(RequestInterface $request): array
     {
+        // The method goes out on the request line as it is: whatever PSR-7 library built the request, it
+        // must be a token.
+        if (preg_match(self::METHOD_PATTERN, $request->getMethod()) !== 1) {
+            throw new RequestException($request, 'The request method is not a valid token.');
+        }
+
         $target = OutboundTarget::of($request);
 
         return ['url' => $target->url, 'pins' => $this->ssrfGuard?->resolvePins($request, $target) ?? []];
