@@ -56,7 +56,7 @@ final class ClientTransportTest extends AbstractTestCase
     {
         $factory = new Psr17Factory();
 
-        return new Client($factory, $factory);
+        return new Client($factory, $factory, ssrfGuard: null);
     }
 
     private static function request(): RequestInterface

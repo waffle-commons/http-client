@@ -64,10 +64,13 @@ use Waffle\Commons\HttpClient\Security\SsrfGuard;
  * so proxying a large multipart/chunked upload never buffers the whole payload
  * in worker RAM.
  *
- * **SSRF defence (SEC-02).** When a {@see SsrfGuard} is injected, every request
- * has its target host resolved and validated against private/reserved ranges,
- * and the vetted IP is pinned via `CURLOPT_RESOLVE` before the transfer — the
- * transport can never connect to an internal address, even under DNS rebinding.
+ * **SSRF defence (SEC-02), on by default.** Unless the caller opts out, every request
+ * has its target host resolved and validated against private/reserved ranges by a
+ * {@see SsrfGuard}, and the vetted IP is pinned via `CURLOPT_RESOLVE` before the
+ * transfer — the transport can never connect to an internal address, even under DNS
+ * rebinding. A client built without a guard argument gets a strict one; an application
+ * that talks to internal upstreams passes a guard with an allow-list, or opts out
+ * explicitly with `ssrfGuard: null`.
  *
  * Connect and total timeouts come from a {@see TimeoutPolicy} — 1 s / 10 s unless
  * {@see self::withTimeouts()} returns a copy with another one ([NET-02]). The policy
@@ -110,12 +113,15 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
     private CurlMultiHandle $multiHandle;
 
     /**
+     * @param SsrfGuard|null $ssrfGuard The SSRF guard (SEC-02): a strict one by default; `null` is the
+     *        explicit opt-out, for a client whose destinations never come from user input.
+     *
      * @throws HttpClientException If the underlying cURL handle(s) cannot be allocated.
      */
     public function __construct(
         private ResponseFactoryInterface $responseFactory,
         private StreamFactoryInterface $streamFactory,
-        private ?SsrfGuard $ssrfGuard = null,
+        private ?SsrfGuard $ssrfGuard = new SsrfGuard(),
         private TracerInterface $tracer = new NullTracer(),
         private TextMapPropagatorInterface $propagator = new NullTextMapPropagator(),
     ) {

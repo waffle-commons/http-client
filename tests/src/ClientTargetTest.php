@@ -81,6 +81,37 @@ final class ClientTargetTest extends AbstractTestCase
         }
     }
 
+    public function testAClientBuiltWithoutAGuardRefusesALoopbackTarget(): void
+    {
+        $listener = new LocalListener();
+        $factory = new Psr17Factory();
+        $client = new Client($factory, $factory);
+
+        try {
+            $client->sendRequest(self::request('127.0.0.1', $listener->port));
+            static::fail('The loopback target must be refused.');
+        } catch (SsrfException) {
+            $outcomes = $client->settleRequests(['loopback' => self::request('127.0.0.1', $listener->port)]);
+            static::assertInstanceOf(SsrfException::class, $outcomes['loopback'] ?? null);
+        } finally {
+            $listener->stop();
+        }
+    }
+
+    public function testANullGuardIsTheExplicitOptOut(): void
+    {
+        $listener = new LocalListener();
+        $factory = new Psr17Factory();
+
+        $response = new Client($factory, $factory, ssrfGuard: null)->sendRequest(self::request(
+            '127.0.0.1',
+            $listener->port,
+        ));
+
+        static::assertSame(200, $response->getStatusCode());
+        static::assertStringStartsWith("GET /probe HTTP/1.1\r\n", $listener->received());
+    }
+
     /** @return iterable<string, array{string}> */
     public static function invalidHosts(): iterable
     {
@@ -156,7 +187,7 @@ final class ClientTargetTest extends AbstractTestCase
     {
         $factory = new Psr17Factory();
 
-        return new Client($factory, $factory);
+        return new Client($factory, $factory, ssrfGuard: null);
     }
 
     private static function request(string $host, int $port): RequestInterface

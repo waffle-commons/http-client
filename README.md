@@ -72,6 +72,8 @@ echo $response->getStatusCode();             // 200
 echo (string) $response->getBody();          // streamed body
 ```
 
+The SSRF guard (SEC-02) is on by default: a client built as above refuses loopback, private, link-local and other non-public targets, and pins the vetted address with `CURLOPT_RESOLVE`. To reach a known internal upstream, pass a guard with an allow-list (`new SsrfGuard(allowedHosts: ['legacy-backend', '10.0.0.0/8'])`); `ssrfGuard: null` turns the guard off, for a client whose destinations never come from user input.
+
 ## 🛡️ Security defaults
 
 The client enforces a minimum security baseline that callers cannot lower:

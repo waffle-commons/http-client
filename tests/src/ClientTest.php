@@ -66,7 +66,7 @@ final class ClientTest extends AbstractTestCase
         $this->expectException(HttpClientException::class);
         $this->expectExceptionMessage('Failed to initialise the underlying cURL handle.');
 
-        new Client($this->psr17, $this->psr17);
+        new Client($this->psr17, $this->psr17, ssrfGuard: null);
     }
 
     public function testSendRequestProducesPsr7Response(): void
@@ -312,7 +312,7 @@ final class ClientTest extends AbstractTestCase
         $this->mockTransfer([], [], CURLE_OPERATION_TIMEOUTED);
         $this->getFunctionMock(self::NS, 'curl_error')->expects($this->any())->willReturn('Operation timed out');
 
-        $client = new Client($this->psr17, $this->psr17);
+        $client = new Client($this->psr17, $this->psr17, ssrfGuard: null);
         $request = $this->psr17->createRequest('GET', 'https://slow.example.com/');
 
         try {
@@ -330,7 +330,7 @@ final class ClientTest extends AbstractTestCase
         $this->mockTransfer([], [], CURLE_URL_MALFORMAT);
         $this->getFunctionMock(self::NS, 'curl_error')->expects($this->any())->willReturn('');
 
-        $client = new Client($this->psr17, $this->psr17);
+        $client = new Client($this->psr17, $this->psr17, ssrfGuard: null);
         $request = $this->psr17->createRequest('GET', 'https://example.com/');
 
         try {
@@ -351,7 +351,7 @@ final class ClientTest extends AbstractTestCase
             ->expects($this->any())
             ->willReturn('multi handle exploded');
 
-        $client = new Client($this->psr17, $this->psr17);
+        $client = new Client($this->psr17, $this->psr17, ssrfGuard: null);
         $request = $this->psr17->createRequest('GET', 'https://example.com/');
 
         try {
@@ -373,7 +373,7 @@ final class ClientTest extends AbstractTestCase
 
         $this->mockTransfer(["HTTP/1.1 200 OK\r\n", "\r\n"], []);
 
-        $client = new Client($this->psr17, $this->psr17);
+        $client = new Client($this->psr17, $this->psr17, ssrfGuard: null);
         $request = $this->psr17->createRequest('GET', 'https://example.com/');
 
         $first = $client->sendRequest($request);
@@ -455,7 +455,7 @@ final class ClientTest extends AbstractTestCase
 
     private function dispatch(RequestInterface $request): ResponseInterface
     {
-        $client = new Client($this->psr17, $this->psr17);
+        $client = new Client($this->psr17, $this->psr17, ssrfGuard: null);
         return $client->sendRequest($request);
     }
 
@@ -586,7 +586,7 @@ final class ClientTest extends AbstractTestCase
 
     public function testWithTimeoutsBoundsTheConnectOnACopy(): void
     {
-        $client = new Client($this->psr17, $this->psr17);
+        $client = new Client($this->psr17, $this->psr17, ssrfGuard: null);
         $fast = $client->withTimeouts(new \Waffle\Commons\Contracts\HttpClient\TimeoutPolicy(200, 1000));
         static::assertNotSame($client, $fast);
 
