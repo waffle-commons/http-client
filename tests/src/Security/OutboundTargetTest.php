@@ -142,6 +142,8 @@ final class OutboundTargetTest extends TestCase
         static::assertSame(443, OutboundTarget::defaultPort('HTTPS'));
         static::assertSame(80, OutboundTarget::defaultPort('http'));
         static::assertSame(80, OutboundTarget::defaultPort(''));
+        // M-http-20: the client speaks only http and https, so any other scheme goes out on 80, not its own port.
+        static::assertSame(80, OutboundTarget::defaultPort('ftp'));
     }
 
     public function testANonAsciiNameIsRefusedWithoutIdnSupport(): void

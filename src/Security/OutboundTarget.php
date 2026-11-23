@@ -6,6 +6,7 @@ namespace Waffle\Commons\HttpClient\Security;
 
 use Psr\Http\Message\RequestInterface;
 use Waffle\Commons\HttpClient\Exception\RequestException;
+use Waffle\Commons\Utils\Http\DefaultPort;
 
 /**
  * The target of one outbound request, with its host in one canonical form.
@@ -108,7 +109,7 @@ final readonly class OutboundTarget
      */
     public static function defaultPort(string $scheme): int
     {
-        return strtolower($scheme) === 'https' ? 443 : 80;
+        return DefaultPort::web($scheme) ?? DefaultPort::HTTP;
     }
 
     /**
