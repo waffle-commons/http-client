@@ -28,6 +28,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - Migration: only 502, 503 and 504 count as circuit-breaker failures. Use `CircuitBreakerClient::withFailureStatuses()` to widen the set, `withCircuitGroup()` to split a circuit.
 - CI: TruffleHog v3.100.0 (pinned with its `version:` input), igor-php 0.11.0 (pinned for every step of the igor job), Composer 2.11.2 and the Codecov CLI v11.3.2, each a fixed release.
 - Development dependencies: PHPUnit 12.5.45, psalm 6.20.13 and igor-php `^0.11.0`. `phpunit.xml` drops `cacheResult`, the PHPUnit 12.5 default.
+- M-http-17: `SystemHostResolver` uses utils' `ErrorCapture` to keep the AAAA lookup's warning quiet, instead of its own scoped error handler.
 - `igor.json`: `Psr\` is back among the safe namespaces, which igor's own defaults include.
 - M-http-05: `Client::CONNECT_TIMEOUT_MS` and `Client::TIMEOUT_MS`, which the client no longer reads, are `#[\Deprecated]`; use `TimeoutPolicy::DEFAULT_CONNECT_MS` and `TimeoutPolicy::DEFAULT_TOTAL_MS`.
 - M-http-07: `Client` reads the response head and maps transfer failures through two internal classes, `ResponseHead` and `TransferErrors`, and every path configures its handle from one `Transfer`; behaviour is unchanged.
