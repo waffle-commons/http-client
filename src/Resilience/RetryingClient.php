@@ -175,9 +175,13 @@ final readonly class RetryingClient implements ClientInterface, SettlingClientIn
         return $this->overruns($started, $delay) ? null : $delay;
     }
 
+    /**
+     * A full-jitter wait in [0, min(cap, base × 2^(attempt − 1))]. `$attempt` runs from 1 to 9 (it stays below
+     * `maxAttempts`, at most 10), so the shift stays an `int`, where `2 **` is typed `int|float`.
+     */
     private function backoff(int $attempt): int
     {
-        $ceiling = min($this->policy->maxDelayMs, $this->policy->baseDelayMs * (2 ** ($attempt - 1)));
+        $ceiling = min($this->policy->maxDelayMs, $this->policy->baseDelayMs * (1 << ($attempt - 1)));
 
         return mt_rand(0, $ceiling);
     }
