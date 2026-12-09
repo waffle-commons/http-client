@@ -6,6 +6,7 @@ namespace WaffleTests\Commons\HttpClient\Resilience;
 
 use Nyholm\Psr7\Factory\Psr17Factory;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\IgnoreDeprecations;
 use Psr\Http\Client\ClientExceptionInterface;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestInterface;
@@ -128,9 +129,9 @@ final class RetryingClientTest extends AbstractTestCase
         static::assertSame([], $this->waits);
     }
 
-    public function testABudgetOfADayIsAccepted(): void
+    public function testTheLargestBudgetIsAccepted(): void
     {
-        $policy = new RetryPolicy(budgetMs: RetryingClient::MAX_BUDGET_MS);
+        $policy = new RetryPolicy(budgetMs: RetryPolicy::MAX_BUDGET_MS);
 
         static::assertSame(
             200,
@@ -141,30 +142,46 @@ final class RetryingClientTest extends AbstractTestCase
         );
     }
 
-    public function testABudgetAboveADayIsRefusedAtConstruction(): void
+    /** @deprecated since 0.1.0-beta8: tests the deprecated one-day ceiling (B15); removed with it in 1.0.0-RC1 */
+    #[IgnoreDeprecations]
+    public function testTheOneDayCeilingIsDeprecatedForThePolicyOne(): void
     {
-        $this->expectException(\InvalidArgumentException::class);
+        // D-112: RetryPolicy caps a budget at 120 000 ms, so the client's own one-day check could never fire.
+        $this->expectUserDeprecationMessageMatches('/RetryingClient::MAX_BUDGET_MS is deprecated since 0\.1\.0-beta8/');
 
-        new RetryingClient(new ScriptedClient([]), new RetryPolicy(budgetMs: PHP_INT_MAX));
-    }
-
-    public function testABudgetAboveADayIsRefusedByTheWither(): void
-    {
-        $client = new RetryingClient(new ScriptedClient([]));
-
-        $this->expectException(\InvalidArgumentException::class);
-
-        $client->withPolicy(new RetryPolicy(budgetMs: 86_400_001));
+        static::assertSame(86_400_000, RetryingClient::MAX_BUDGET_MS);
     }
 
     public function testAFailureIsThrownWhenTheBudgetLeavesNoRoom(): void
     {
-        $inner = new ScriptedClient([self::failure(), self::response(200)]);
-        $client = $this->client($inner)->withPolicy(new RetryPolicy(3, 10_000, 10_000, 1));
+        // The first attempt alone outlasts the 1 ms budget, so no wait fits and its failure is thrown as is.
+        $inner = new class(self::failure()) implements ClientInterface {
+            public int $calls = 0;
 
-        $this->expectException(NetworkException::class);
+            public function __construct(
+                private readonly NetworkException $failure,
+            ) {}
 
-        $client->sendRequest(self::request());
+            #[\Override]
+            public function sendRequest(RequestInterface $request): ResponseInterface
+            {
+                $this->calls++;
+                usleep(3_000);
+
+                throw $this->failure;
+            }
+        };
+        $client = $this->client($inner)->withPolicy(new RetryPolicy(3, 1, 1, 1));
+
+        try {
+            $client->sendRequest(self::request());
+            static::fail('The failure was not thrown.');
+        } catch (NetworkException $failure) {
+            static::assertSame('Connection reset', $failure->getMessage());
+        }
+
+        static::assertSame(1, $inner->calls);
+        static::assertSame([], $this->waits);
     }
 
     public function testABatchRetriesOnlyWhatFailedAndKeepsItsKeyOrder(): void

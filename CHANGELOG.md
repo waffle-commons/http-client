@@ -7,6 +7,9 @@ Released in lockstep with the Waffle Commons umbrella tag.
 
 ## [Unreleased]
 
+### Deprecated
+- `Resilience\RetryingClient::MAX_BUDGET_MS`, the one-day budget ceiling, with the native `#[\Deprecated]` attribute: `RetryPolicy` caps a budget at `RetryPolicy::MAX_BUDGET_MS` (120 000 ms), so the client's own check could never fire and is gone. Use `RetryPolicy::MAX_BUDGET_MS`. Removed in 1.0.0-RC1 (D-112).
+
 ### Security
 - S-B1-02 (MEDIUM, queue).
 - S-B1-07 (LOW, queue).
@@ -23,6 +26,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - M-http-07: a request's cURL handle, and the request it carries, are freed when the call returns again, not at the next garbage collection; the persistent handle no longer keeps the previous request.
 
 ### Changed
+- **The 0.1.0-beta8 HTTP-client contracts (FRZ-01).** `Promise` keeps its rejection callbacks as `callable(ClientExceptionInterface): void`, the contract's type (D-111). A `RetryPolicy` now refuses a budget above 120 000 ms, a delay above 60 000 ms or more than 10 attempts, and a base delay above its cap or a cap above its budget, at construction (D-112): a policy built from configuration fails there, not in `RetryingClient`.
 - Migration: the SSRF guard is on by default. Pass `ssrfGuard: null` to opt out, or an `SsrfGuard` with an allow-list for private upstreams.
 - Migration: proxy settings from the environment are ignored. Use `Client::withProxy()`.
 - Migration: only 502, 503 and 504 count as circuit-breaker failures. Use `CircuitBreakerClient::withFailureStatuses()` to widen the set, `withCircuitGroup()` to split a circuit.

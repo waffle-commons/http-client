@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Waffle\Commons\HttpClient\Resilience;
 
 use Closure;
-use InvalidArgumentException;
 use Psr\Http\Client\ClientExceptionInterface;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Client\NetworkExceptionInterface;
@@ -30,42 +29,33 @@ use Waffle\Commons\Contracts\HttpClient\SettlingClientInterface;
  */
 final readonly class RetryingClient implements ClientInterface, SettlingClientInterface
 {
-    /** The longest retry budget a policy may carry here: one day, in milliseconds. */
+    /**
+     * The longest retry budget a policy could carry here: one day, in milliseconds.
+     *
+     * @deprecated since 0.1.0-beta8: RetryPolicy caps a budget at RetryPolicy::MAX_BUDGET_MS (120 000 ms), so this
+     *             ceiling no longer applies; use RetryPolicy::MAX_BUDGET_MS; removed in 1.0.0-RC1
+     */
+    #[\Deprecated(message: 'use RetryPolicy::MAX_BUDGET_MS', since: '0.1.0-beta8')]
     public const int MAX_BUDGET_MS = 86_400_000;
 
     private const array IDEMPOTENT = ['GET', 'HEAD', 'OPTIONS', 'PUT', 'DELETE'];
 
     /**
-     * @param (Closure(int): void)|null $sleep Waits the given milliseconds; `usleep` when null.
+     * The policy's own bounds (RetryPolicy::MAX_BUDGET_MS and its siblings) keep every wait computed from it
+     * within the integer range.
      *
-     * @throws InvalidArgumentException When the policy's budget exceeds {@see self::MAX_BUDGET_MS}.
+     * @param (Closure(int): void)|null $sleep Waits the given milliseconds; `usleep` when null.
      */
     public function __construct(
         private ClientInterface $inner,
         private RetryPolicy $policy = new RetryPolicy(),
         private ?Closure $sleep = null,
-    ) {
-        self::assertBounded($policy);
-    }
+    ) {}
 
-    /**
-     * A copy with another policy: the per-request override is an immutable wither.
-     *
-     * @throws InvalidArgumentException When the policy's budget exceeds {@see self::MAX_BUDGET_MS}.
-     */
+    /** A copy with another policy: the per-request override is an immutable wither. */
     public function withPolicy(RetryPolicy $policy): self
     {
-        self::assertBounded($policy);
-
         return clone($this, ['policy' => $policy]);
-    }
-
-    /** A bounded budget keeps every wait computed from it within the integer range. */
-    private static function assertBounded(RetryPolicy $policy): void
-    {
-        if ($policy->budgetMs > self::MAX_BUDGET_MS) {
-            throw new InvalidArgumentException('A retry budget is at most one day (86400000 ms).');
-        }
     }
 
     #[\Override]
