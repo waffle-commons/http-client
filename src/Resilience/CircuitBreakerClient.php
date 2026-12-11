@@ -76,6 +76,10 @@ final readonly class CircuitBreakerClient implements ClientInterface, SettlingCl
      * so one route group's failures do not open the circuit of the others. An empty group keeps the origin's
      * own circuit.
      *
+     * Each group is a circuit of its own, with its own storage key and its own series of every metric. Map
+     * requests to a small, fixed set of groups (a route prefix), never to a raw path or a value the client
+     * chooses: each distinct value would be a new circuit.
+     *
      * @param Closure(RequestInterface): string $group
      */
     public function withCircuitGroup(Closure $group): self
@@ -84,7 +88,7 @@ final readonly class CircuitBreakerClient implements ClientInterface, SettlingCl
     }
 
     /**
-     * @throws CircuitOpenException When the circuit of the target origin is open.
+     * @throws CircuitOpenException When the request's circuit is open: its origin's, or its group's.
      */
     #[\Override]
     public function sendRequest(RequestInterface $request): ResponseInterface
