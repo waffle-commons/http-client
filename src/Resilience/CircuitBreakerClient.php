@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Waffle\Commons\HttpClient\Resilience;
 
+use Closure;
 use Psr\Http\Client\ClientExceptionInterface;
 use Psr\Http\Client\ClientInterface;
 use Psr\Http\Client\NetworkExceptionInterface;
@@ -18,13 +19,18 @@ use Waffle\Commons\Contracts\HttpClient\PromiseInterface;
 use Waffle\Commons\Contracts\HttpClient\SettlingClientInterface;
 use Waffle\Commons\Contracts\RateLimit\Exception\StateStorageExceptionInterface;
 use Waffle\Commons\HttpClient\Exception\CircuitOpenException;
+use Waffle\Commons\HttpClient\Security\OutboundTarget;
 
 /**
  * A circuit breaker around any PSR-18 client ([NET-03], RFC-024 §3.2). Stateless: the circuit lives in the
  * shared storage, keyed by the target origin (scheme, host, port).
  *
  * An open circuit fails fast with a {@see CircuitOpenException} (503) before any connection. A transport
- * failure or a 5xx response counts as a failure. When the storage itself is unavailable, the breaker
+ * failure or a gateway failure (502, 503, 504: {@see self::FAILURE_STATUSES}) counts as a failure; any other
+ * response is a success, a 500 included: it is the application answering, not the upstream being down, and
+ * a client that can make the upstream answer 500 must not open the circuit for every other client.
+ * {@see self::withFailureStatuses()} chooses the statuses counted, and {@see self::withCircuitGroup()}
+ * splits one origin into several circuits (a route group, say). When the storage itself is unavailable, the breaker
  * behaves as closed, with a warning and a metric (RFC-024 §5.2). Put it inside a {@see RetryingClient} so
  * every attempt is checked.
  *
@@ -40,20 +46,54 @@ final readonly class CircuitBreakerClient implements ClientInterface, SettlingCl
 
     public const string STORAGE_ERRORS_METRIC = 'waffle_circuit_storage_errors_total';
 
+    /** The response statuses that count as a failure of the upstream by default. */
+    public const array FAILURE_STATUSES = [502, 503, 504];
+
+    /** @var list<int> */
+    private array $failureStatuses;
+
+    /** @var null|Closure(RequestInterface): string */
+    private ?Closure $group;
+
     public function __construct(
         private ClientInterface $inner,
         private CircuitStateStorageInterface $storage,
         private CircuitBreakerPolicy $policy = new CircuitBreakerPolicy(),
         private CircuitObservers $observers = new CircuitObservers(),
-    ) {}
+    ) {
+        $this->failureStatuses = self::FAILURE_STATUSES;
+        $this->group = null;
+    }
+
+    /** A copy that counts these response statuses, and only these, as a failure of the upstream. */
+    public function withFailureStatuses(int ...$statuses): self
+    {
+        return clone($this, ['failureStatuses' => array_values($statuses)]);
+    }
 
     /**
-     * @throws CircuitOpenException When the circuit of the target origin is open.
+     * A copy whose circuits are keyed by origin plus the group `$group` names for a request (`origin group`),
+     * so one route group's failures do not open the circuit of the others. An empty group keeps the origin's
+     * own circuit.
+     *
+     * Each group is a circuit of its own, with its own storage key and its own series of every metric. Map
+     * requests to a small, fixed set of groups (a route prefix), never to a raw path or a value the client
+     * chooses: each distinct value would be a new circuit.
+     *
+     * @param Closure(RequestInterface): string $group
+     */
+    public function withCircuitGroup(Closure $group): self
+    {
+        return clone($this, ['group' => $group]);
+    }
+
+    /**
+     * @throws CircuitOpenException When the request's circuit is open: its origin's, or its group's.
      */
     #[\Override]
     public function sendRequest(RequestInterface $request): ResponseInterface
     {
-        $circuit = self::circuitOf($request);
+        $circuit = $this->circuitOf($request);
         if (!$this->admits($circuit)) {
             throw CircuitOpenException::for($circuit);
         }
@@ -87,7 +127,7 @@ final readonly class CircuitBreakerClient implements ClientInterface, SettlingCl
     {
         $admitted = [];
         foreach ($requests as $key => $request) {
-            if (!$this->admits(self::circuitOf($request))) {
+            if (!$this->admits($this->circuitOf($request))) {
                 continue;
             }
 
@@ -98,7 +138,7 @@ final readonly class CircuitBreakerClient implements ClientInterface, SettlingCl
 
         $outcomes = [];
         foreach ($requests as $key => $request) {
-            $circuit = self::circuitOf($request);
+            $circuit = $this->circuitOf($request);
             if (!array_key_exists($key, $admitted)) {
                 $outcomes[$key] = CircuitOpenException::for($circuit);
                 continue;
@@ -135,13 +175,13 @@ final readonly class CircuitBreakerClient implements ClientInterface, SettlingCl
     }
 
     /**
-     * A response below 500 is a success and a transport failure is a failure. Any other client failure (an
+     * A response whose status is not a counted one is a success and a transport failure is a failure. Any other client failure (an
      * SSRF refusal, a malformed request) says nothing about the upstream and is not counted.
      */
     private function recordOutcome(string $circuit, ResponseInterface|ClientExceptionInterface $outcome): void
     {
         if ($outcome instanceof ResponseInterface) {
-            $this->record($circuit, $outcome->getStatusCode() < 500);
+            $this->record($circuit, !in_array($outcome->getStatusCode(), $this->failureStatuses, true));
         } elseif ($outcome instanceof NetworkExceptionInterface) {
             $this->record($circuit, false);
         }
@@ -187,12 +227,15 @@ final readonly class CircuitBreakerClient implements ClientInterface, SettlingCl
         };
     }
 
-    private static function circuitOf(RequestInterface $request): string
+    private function circuitOf(RequestInterface $request): string
     {
         $uri = $request->getUri();
-        $scheme = $uri->getScheme() === '' ? 'http' : $uri->getScheme();
-        $port = $uri->getPort() ?? ($scheme === 'https' ? 443 : 80);
+        $scheme = $uri->getScheme() === '' ? 'http' : strtolower($uri->getScheme());
+        $port = $uri->getPort() ?? OutboundTarget::defaultPort($scheme);
+        $origin = $scheme . '://' . $uri->getHost() . ':' . $port;
 
-        return $scheme . '://' . $uri->getHost() . ':' . $port;
+        $group = $this->group === null ? '' : ($this->group)($request);
+
+        return $group === '' ? $origin : $origin . ' ' . $group;
     }
 }

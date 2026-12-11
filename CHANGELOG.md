@@ -5,6 +5,42 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Released in lockstep with the Waffle Commons umbrella tag.
 
+## [Unreleased]
+
+### Deprecated
+- `Resilience\RetryingClient::MAX_BUDGET_MS`, the one-day budget ceiling, with the native `#[\Deprecated]` attribute: `RetryPolicy` caps a budget at `RetryPolicy::MAX_BUDGET_MS` (120 000 ms), so the client's own check could never fire and is gone. Use `RetryPolicy::MAX_BUDGET_MS`. Removed in 1.0.0-RC1 (D-112).
+
+### Security
+- S-B1-02 (MEDIUM, queue).
+- S-B1-07 (LOW, queue).
+- S-B1-08 (LOW, queue).
+- S-A01-02.
+- S-A01-03 (MEDIUM, http-client).
+- S-A01-05 (MEDIUM, http-client).
+- S-A06-03 (MEDIUM, http-client).
+- S-A10-02 (LOW, http-client).
+- S-A03-04 (LOW, http-client).
+
+### Fixed
+- M-http-18: `Client` refuses a request whose method is not an RFC 9110 token with a `RequestException`, before any transfer, whatever PSR-7 library built the request.
+- M-http-07: a request's cURL handle, and the request it carries, are freed when the call returns again, not at the next garbage collection; the persistent handle no longer keeps the previous request.
+
+### Changed
+- **The 0.1.0-beta8 HTTP-client contracts (FRZ-01).** `Promise` keeps its rejection callbacks as `callable(ClientExceptionInterface): void`, the contract's type (D-111). A `RetryPolicy` now refuses a budget above 120 000 ms, a delay above 60 000 ms or more than 10 attempts, and a base delay above its cap or a cap above its budget, at construction (D-112): a policy built from configuration fails there, not in `RetryingClient`.
+- Migration: the SSRF guard is on by default. Pass `ssrfGuard: null` to opt out, or an `SsrfGuard` with an allow-list for private upstreams.
+- Migration: proxy settings from the environment are ignored. Use `Client::withProxy()`.
+- Migration: only 502, 503 and 504 count as circuit-breaker failures. Use `CircuitBreakerClient::withFailureStatuses()` to widen the set, `withCircuitGroup()` to split a circuit.
+- `CircuitBreakerClient::withCircuitGroup()` states that each group is a circuit of its own, with its own storage key and metric series: map requests to a small, fixed set of groups, never to a raw path or a value the client chooses. `CircuitOpenException` and `sendRequest()`'s `@throws` name the request's circuit, its origin's or its group's (GW-12, found by the EcoShield gateway's trial of circuit groups).
+- CI: TruffleHog v3.100.1 (pinned with its `version:` input), igor-php 0.11.0 (pinned for every step of the igor job), Composer 2.11.2 and the Codecov CLI v11.3.2, each a fixed release.
+- Development dependencies: PHPUnit 12.5.45, psalm 6.21.4, igor-php `^0.11.0` and mago `^1.61`. `phpunit.xml` drops `cacheResult`, the PHPUnit 12.5 default.
+- M-http-17: `SystemHostResolver` uses utils' `ErrorCapture` to keep the AAAA lookup's warning quiet, instead of its own scoped error handler.
+- M-http-20: `OutboundTarget::defaultPort()`, which the SSRF guard and the circuit breaker share, uses utils' `Http\DefaultPort` (443 for https, 80 for any other scheme, unchanged).
+- `igor.json`: `Psr\` is back among the safe namespaces, which igor's own defaults include.
+- M-http-05: `Client::CONNECT_TIMEOUT_MS` and `Client::TIMEOUT_MS`, which the client no longer reads, are `#[\Deprecated]`; use `TimeoutPolicy::DEFAULT_CONNECT_MS` and `TimeoutPolicy::DEFAULT_TOTAL_MS`.
+- M-http-07: `Client` reads the response head and maps transfer failures through two internal classes, `ResponseHead` and `TransferErrors`, and every path configures its handle from one `Transfer`; behaviour is unchanged.
+- M-http-20: the scheme-to-default-port rule lives in one place, which the SSRF pin and the circuit key share; the circuit key reads the scheme case-insensitively, as the transport does.
+- A numeric IPv4 shorthand host (such as `127.1`) is refused as an outbound target, even without an SSRF guard.
+
 ## [0.1.0-beta7] — 2026-11
 
 **Theme: outbound resilience — bounded timeouts, retries and a circuit breaker; one framing per request body.**

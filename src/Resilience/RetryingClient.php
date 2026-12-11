@@ -29,9 +29,21 @@ use Waffle\Commons\Contracts\HttpClient\SettlingClientInterface;
  */
 final readonly class RetryingClient implements ClientInterface, SettlingClientInterface
 {
+    /**
+     * The longest retry budget a policy could carry here: one day, in milliseconds.
+     *
+     * @deprecated since 0.1.0-beta8: RetryPolicy caps a budget at RetryPolicy::MAX_BUDGET_MS (120 000 ms), so this
+     *             ceiling no longer applies; use RetryPolicy::MAX_BUDGET_MS; removed in 1.0.0-RC1
+     */
+    #[\Deprecated(message: 'use RetryPolicy::MAX_BUDGET_MS', since: '0.1.0-beta8')]
+    public const int MAX_BUDGET_MS = 86_400_000;
+
     private const array IDEMPOTENT = ['GET', 'HEAD', 'OPTIONS', 'PUT', 'DELETE'];
 
     /**
+     * The policy's own bounds (RetryPolicy::MAX_BUDGET_MS and its siblings) keep every wait computed from it
+     * within the integer range.
+     *
      * @param (Closure(int): void)|null $sleep Waits the given milliseconds; `usleep` when null.
      */
     public function __construct(
@@ -145,7 +157,7 @@ final readonly class RetryingClient implements ClientInterface, SettlingClientIn
             $outcome instanceof ResponseInterface
             && in_array($outcome->getStatusCode(), RetryPolicy::RETRYABLE_STATUSES, true)
         ) {
-            $delay = self::retryAfterMs($outcome) ?? $this->backoff($attempt);
+            $delay = $this->retryAfterMs($outcome) ?? $this->backoff($attempt);
         } else {
             return null;
         }
@@ -153,9 +165,13 @@ final readonly class RetryingClient implements ClientInterface, SettlingClientIn
         return $this->overruns($started, $delay) ? null : $delay;
     }
 
+    /**
+     * A full-jitter wait in [0, min(cap, base × 2^(attempt − 1))]. `$attempt` runs from 1 to 9 (it stays below
+     * `maxAttempts`, at most 10), so the shift stays an `int`, where `2 **` is typed `int|float`.
+     */
     private function backoff(int $attempt): int
     {
-        $ceiling = min($this->policy->maxDelayMs, $this->policy->baseDelayMs * (2 ** ($attempt - 1)));
+        $ceiling = min($this->policy->maxDelayMs, $this->policy->baseDelayMs * (1 << ($attempt - 1)));
 
         return mt_rand(0, $ceiling);
     }
@@ -180,13 +196,21 @@ final readonly class RetryingClient implements ClientInterface, SettlingClientIn
         usleep($milliseconds * 1000);
     }
 
-    private static function retryAfterMs(ResponseInterface $response): ?int
+    /**
+     * The numeric `Retry-After` in milliseconds. The seconds are clamped to one past the budget before they are
+     * converted, so a huge value is a wait the budget refuses rather than an integer overflow.
+     */
+    private function retryAfterMs(ResponseInterface $response): ?int
     {
         $value = $response->getHeaderLine('Retry-After');
         if ($value === '' || !ctype_digit($value)) {
             return null;
         }
 
-        return (int) $value * 1000;
+        $ceiling = intdiv($this->policy->budgetMs, 1000) + 1;
+        $digits = ltrim($value, '0');
+        $seconds = strlen($digits) > strlen((string) $ceiling) ? $ceiling : min((int) $digits, $ceiling);
+
+        return $seconds * 1000;
     }
 }

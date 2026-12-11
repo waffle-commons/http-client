@@ -19,7 +19,7 @@ A high-performance PSR-18 HTTP client tuned for FrankenPHP resident-worker proxy
 
 - **Bounded timeouts.** `Client::withTimeouts(TimeoutPolicy)` returns a client with per-request timeouts (an immutable wither). The defaults are the former ceilings, and no infinite timeout can be expressed.
 - **Retries.** `Resilience\RetryingClient` wraps any PSR-18 client. It retries transport failures and `429` / `502` / `503` / `504`, idempotent methods only unless opted in, with exponential backoff and full jitter, and honours a numeric `Retry-After` beyond the cap within the total budget.
-- **Circuit breaker.** `Resilience\CircuitBreakerClient` keeps one circuit per origin in the shared `CircuitStateStorageInterface` (Redis, with `waffle-commons/data`). An open circuit fails fast with `Exception\CircuitOpenException` (`503`, never retried), and every transition is published as a `CircuitStateChanged` event and as metrics. Compose them as `RetryingClient(CircuitBreakerClient(Client))`, so every attempt is checked and re-runs the SSRF guard.
+- **Circuit breaker.** `Resilience\CircuitBreakerClient` keeps one circuit per origin in the shared `CircuitStateStorageInterface` (Redis, with `waffle-commons/data`). Transport failures and `502` / `503` / `504` count against the upstream; any other status, a `500` included, is the application answering and counts as a success (`withFailureStatuses(int ...)` changes the set, `withCircuitGroup(Closure)` splits an origin into several circuits). An open circuit fails fast with `Exception\CircuitOpenException` (`503`, never retried), and every transition is published as a `CircuitStateChanged` event and as metrics. Compose them as `RetryingClient(CircuitBreakerClient(Client))`, so every attempt is checked and re-runs the SSRF guard.
 - **Settled fan-out.** `Client::settleRequests()` (`SettlingClientInterface`) maps every request of a batch to its response or to the exception its transfer failed with, and throws nothing. Both decorators cover this concurrent path.
 - **Breaking:** an unresolvable host is now a `NetworkException` (cURL code 6), no longer an `SsrfException`, so the retry policy retries it and the breaker counts it.
 - **Fixed:** one framing per request body (RFC 9112 §6.1): the caller's `Content-Length` no longer goes out next to `Transfer-Encoding: chunked`, which nginx refused with `400`. Transport failures are `NetworkException`s again on every path; since `0.1.0-beta5` they read as `RequestException`.
@@ -72,6 +72,8 @@ echo $response->getStatusCode();             // 200
 echo (string) $response->getBody();          // streamed body
 ```
 
+The SSRF guard (SEC-02) is on by default: a client built as above refuses loopback, private, link-local and other non-public targets, and pins the vetted address with `CURLOPT_RESOLVE`. To reach a known internal upstream, pass a guard with an allow-list (`new SsrfGuard(allowedHosts: ['legacy-backend', '10.0.0.0/8'])`); `ssrfGuard: null` turns the guard off, for a client whose destinations never come from user input.
+
 ## 🛡️ Security defaults
 
 The client enforces a minimum security baseline that callers cannot lower:
@@ -82,6 +84,7 @@ The client enforces a minimum security baseline that callers cannot lower:
 | `CURLOPT_REDIR_PROTOCOLS` | `CURLPROTO_HTTP \| CURLPROTO_HTTPS` | SEC-03 SSRF allowlist on any redirect target. |
 | `CURLOPT_SSL_VERIFYPEER` | `true` | Forces full certificate validation. |
 | `CURLOPT_SSL_VERIFYHOST` | `2` | Forces hostname match against the certificate. |
+| `CURLOPT_PROXY` | `''` | No proxy from the environment (`http_proxy`, `https_proxy`, `ALL_PROXY`): the address dialled is the one the SSRF guard pinned. `withProxy(string)` sets one explicitly; the proxy then resolves the target itself and must enforce its own egress policy. |
 | `CURLOPT_FOLLOWLOCATION` | `false` | The client never silently follows redirects — callers must handle them explicitly. |
 | `CURLOPT_CONNECTTIMEOUT_MS` | `1_000` | Hard 1-second ceiling. Cannot be raised. |
 | `CURLOPT_TIMEOUT_MS` | `10_000` | Hard 10-second ceiling. Cannot be raised. A hung legacy backend must never lock a worker thread. |
@@ -89,7 +92,7 @@ The client enforces a minimum security baseline that callers cannot lower:
 ## 🐘 PHP 8.5 features used
 
 - **`final readonly class Client`** with promoted constructor properties.
-- **Typed integer constants** for every timeout/chunk-size value (`CONNECT_TIMEOUT_MS`, `TIMEOUT_MS`, `CHUNK_SIZE`).
+- **Typed integer constants** (`CHUNK_SIZE`); the former timeout ceilings `CONNECT_TIMEOUT_MS` and `TIMEOUT_MS` are `#[\Deprecated]` since `0.1.0-beta8`: use `TimeoutPolicy::DEFAULT_CONNECT_MS` and `TimeoutPolicy::DEFAULT_TOTAL_MS`.
 - **`#[\Override]`** on the PSR-18 implementation method.
 - **`match`** expression for HTTP-version negotiation.
 

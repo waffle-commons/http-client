@@ -6,6 +6,7 @@ namespace Waffle\Commons\HttpClient\Security;
 
 use Psr\Http\Message\RequestInterface;
 use Waffle\Commons\HttpClient\Exception\NetworkException;
+use Waffle\Commons\HttpClient\Exception\RequestException;
 use Waffle\Commons\HttpClient\Exception\SsrfException;
 use Waffle\Commons\Utils\Assert;
 
@@ -48,32 +49,35 @@ final readonly class SsrfGuard
     ) {}
 
     /**
+     * The host is read in its canonical form ({@see OutboundTarget}): the name checked, the name resolved and
+     * the name pinned are the one the client hands to cURL. Pass the target the client builds its URL from;
+     * without one, the guard builds it from the request.
+     *
      * @return list<string> `CURLOPT_RESOLVE` entries (`host:port:ip[,ip...]`).
      *         Empty for a literal-IP host — there is no DNS step to pin and the
      *         literal has already been validated.
      *
      * @throws SsrfException When the host is missing or resolves to a non-public
      *         address: a refusal.
+     * @throws RequestException When the host has no canonical form.
      * @throws NetworkException When the host does not resolve: a transport
      *         failure, as cURL reports it for a host it resolves itself, so the
      *         retry policy retries it and the circuit breaker counts it.
      */
-    public function resolvePins(RequestInterface $request): array
+    public function resolvePins(RequestInterface $request, ?OutboundTarget $target = null): array
     {
-        $uri = $request->getUri();
-        $host = $uri->getHost();
-        if ($host === '') {
+        if ($request->getUri()->getHost() === '') {
             throw new SsrfException($request, 'Refusing an outbound request with no host.');
         }
 
-        $bareHost = trim($host, '[]');
-        $isLiteral = filter_var($bareHost, FILTER_VALIDATE_IP) !== false;
+        $target ??= OutboundTarget::of($request);
+        $host = $target->host;
 
-        if ($this->isAllowlisted($bareHost, $isLiteral)) {
+        if ($this->isAllowlisted($target->bareHost, $target->isLiteral)) {
             return [];
         }
 
-        $addresses = $isLiteral ? [$bareHost] : $this->resolver->resolve($host);
+        $addresses = $target->isLiteral ? [$target->bareHost] : $this->resolver->resolve($host);
         if ($addresses === []) {
             // Nothing to vet and nothing is sent: an outage of the name, not a refusal.
             throw new NetworkException(
@@ -93,14 +97,11 @@ final readonly class SsrfGuard
             }
         }
 
-        if ($isLiteral) {
+        if ($target->isLiteral) {
             return [];
         }
 
-        $scheme = strtolower($uri->getScheme());
-        $port = $uri->getPort() ?? ($scheme === 'https' ? 443 : 80);
-
-        return [sprintf('%s:%d:%s', $host, $port, implode(',', $addresses))];
+        return [sprintf('%s:%d:%s', $host, $target->port, implode(',', $addresses))];
     }
 
     /**

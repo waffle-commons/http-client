@@ -13,7 +13,6 @@ use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\StreamFactoryInterface;
-use Psr\Http\Message\StreamInterface;
 use Throwable;
 use Waffle\Commons\Contracts\HttpClient\ConcurrentClientInterface;
 use Waffle\Commons\Contracts\HttpClient\PromiseInterface;
@@ -29,6 +28,7 @@ use Waffle\Commons\HttpClient\Exception\HttpClientException;
 use Waffle\Commons\HttpClient\Exception\NetworkException;
 use Waffle\Commons\HttpClient\Exception\RequestException;
 use Waffle\Commons\HttpClient\Promise\Promise;
+use Waffle\Commons\HttpClient\Security\OutboundTarget;
 use Waffle\Commons\HttpClient\Security\SsrfGuard;
 
 /**
@@ -63,10 +63,20 @@ use Waffle\Commons\HttpClient\Security\SsrfGuard;
  * so proxying a large multipart/chunked upload never buffers the whole payload
  * in worker RAM.
  *
- * **SSRF defence (SEC-02).** When a {@see SsrfGuard} is injected, every request
- * has its target host resolved and validated against private/reserved ranges,
- * and the vetted IP is pinned via `CURLOPT_RESOLVE` before the transfer — the
- * transport can never connect to an internal address, even under DNS rebinding.
+ * **SSRF defence (SEC-02), on by default.** Unless the caller opts out, every request
+ * has its target host resolved and validated against private/reserved ranges by a
+ * {@see SsrfGuard}, and the vetted IP is pinned via `CURLOPT_RESOLVE` before the
+ * transfer — the transport can never connect to an internal address, even under DNS
+ * rebinding. A client built without a guard argument gets a strict one; an application
+ * that talks to internal upstreams passes a guard with an allow-list, or opts out
+ * explicitly with `ssrfGuard: null`.
+ *
+ * **No ambient proxy.** `CURLOPT_PROXY` is set to an empty string on every transfer,
+ * so libcurl ignores `http_proxy` / `https_proxy` / `ALL_PROXY` in the process
+ * environment: through a proxy, the proxy resolves the target name itself and the
+ * guard's `CURLOPT_RESOLVE` pin is never the address dialled. A proxy is used only
+ * when the caller sets one with {@see self::withProxy()}, and `CURLOPT_NOPROXY` is empty so a
+ * `no_proxy` in the environment cannot bypass it.
  *
  * Connect and total timeouts come from a {@see TimeoutPolicy} — 1 s / 10 s unless
  * {@see self::withTimeouts()} returns a copy with another one ([NET-02]). The policy
@@ -76,14 +86,16 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
 {
     /**
      * The former connect ceiling (ms). The client no longer reads it: {@see TimeoutPolicy::DEFAULT_CONNECT_MS}
-     * replaced it in 0.1.0-beta7; a candidate for the beta8 deprecation pass.
+     * replaced it in 0.1.0-beta7.
      */
+    #[\Deprecated(message: 'use TimeoutPolicy::DEFAULT_CONNECT_MS', since: '0.1.0-beta8')]
     public const int CONNECT_TIMEOUT_MS = 1000;
 
     /**
      * The former total ceiling (ms). The client no longer reads it: {@see TimeoutPolicy::DEFAULT_TOTAL_MS}
-     * replaced it in 0.1.0-beta7; a candidate for the beta8 deprecation pass.
+     * replaced it in 0.1.0-beta7.
      */
+    #[\Deprecated(message: 'use TimeoutPolicy::DEFAULT_TOTAL_MS', since: '0.1.0-beta8')]
     public const int TIMEOUT_MS = 10_000;
 
     /** Body streaming chunk size (bytes), used for both upload and download. */
@@ -99,19 +111,28 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
      */
     private const int SELECT_BACKOFF_US = 100;
 
+    /** An RFC 9110 §9.1 method: a token (§5.6.2). */
+    private const string METHOD_PATTERN = "~^[!#$%&'*+\\-.^_`|\\~0-9A-Za-z]+$~D";
+
     private CurlHandle $handle;
 
     private TimeoutPolicy $timeouts;
 
+    /** The proxy URL handed to `CURLOPT_PROXY`; empty disables every proxy, the environment's included. */
+    private string $proxy;
+
     private CurlMultiHandle $multiHandle;
 
     /**
+     * @param SsrfGuard|null $ssrfGuard The SSRF guard (SEC-02): a strict one by default; `null` is the
+     *        explicit opt-out, for a client whose destinations never come from user input.
+     *
      * @throws HttpClientException If the underlying cURL handle(s) cannot be allocated.
      */
     public function __construct(
         private ResponseFactoryInterface $responseFactory,
         private StreamFactoryInterface $streamFactory,
-        private ?SsrfGuard $ssrfGuard = null,
+        private ?SsrfGuard $ssrfGuard = new SsrfGuard(),
         private TracerInterface $tracer = new NullTracer(),
         private TextMapPropagatorInterface $propagator = new NullTextMapPropagator(),
     ) {
@@ -121,6 +142,7 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
         }
         $this->handle = $handle;
         $this->timeouts = new TimeoutPolicy();
+        $this->proxy = '';
         // curl_multi_init() never fails (returns a CurlMultiHandle), so no guard.
         $this->multiHandle = curl_multi_init();
     }
@@ -133,6 +155,18 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
     public function withTimeouts(TimeoutPolicy $timeouts): self
     {
         return clone($this, ['timeouts' => $timeouts]);
+    }
+
+    /**
+     * A copy that sends every request through `$proxy` (a `CURLOPT_PROXY` URL such as
+     * `http://egress:3128`); an empty string restores the default, no proxy at all. The proxy
+     * resolves the target name itself, so the SSRF guard still vets the host but its
+     * `CURLOPT_RESOLVE` pin does not bind the address the proxy connects to: the proxy must
+     * enforce its own egress policy.
+     */
+    public function withProxy(string $proxy): self
+    {
+        return clone($this, ['proxy' => $proxy]);
     }
 
     /**
@@ -211,7 +245,7 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
             // A CURLM_* loop failure is surfaced against the FIRST request rather
             // than silently proceeding with half-built transfers (ASYNC02-01).
             if ($status !== CURLM_OK) {
-                throw $this->mapMultiError($firstRequest, $status);
+                throw TransferErrors::ofMulti($firstRequest, $status);
             }
 
             $responses = [];
@@ -314,7 +348,7 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
             // Surface a CURLM_* loop failure instead of reading a half-driven
             // transfer's terminal result as if it had succeeded (ASYNC02-01).
             if ($status !== CURLM_OK) {
-                throw $this->mapMultiError($transfer->request, $status);
+                throw TransferErrors::ofMulti($transfer->request, $status);
             }
 
             return $this->finishTransfer($transfer);
@@ -361,25 +395,22 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
         // SEC-02: resolve + validate the target host (and obtain CURLOPT_RESOLVE
         // pins) BEFORE any allocation or transfer. A non-public resolution
         // throws SsrfException here — fail-closed, no socket is ever opened.
-        $resolvePins = $this->ssrfGuard?->resolvePins($request) ?? [];
+        $route = $this->route($request);
 
-        $body = $this->streamFactory->createStream('');
-        $statusLine = '';
-        /** @var array<string, list<string>> $headers */
-        $headers = [];
-
-        $this->applyRequest($this->handle, $request, $resolvePins, $body, $statusLine, $headers);
+        // The persistent handle, with this call's capture buffers.
+        $transfer = new Transfer($this->handle, $request, $this->streamFactory->createStream(''));
+        $this->applyRequest($transfer, $route);
 
         [$errno, $errorMessage] = $this->execute();
         if ($errno !== CURLE_OK) {
-            throw $this->mapCurlError($request, $errno, $errorMessage);
+            throw TransferErrors::ofCurl($request, $errno, $errorMessage);
         }
 
-        if ($statusLine === '') {
+        if ($transfer->statusLine === '') {
             throw new RequestException($request, 'No HTTP status line received from the remote endpoint.');
         }
 
-        return $this->buildResponse($statusLine, $headers, $body);
+        return ResponseHead::build($this->responseFactory, $transfer->statusLine, $transfer->headers, $transfer->body);
     }
 
     /**
@@ -396,7 +427,7 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
     private function prepareTransfer(RequestInterface $request): Transfer
     {
         // SEC-02: resolve + validate the target host BEFORE allocating the handle.
-        $resolvePins = $this->ssrfGuard?->resolvePins($request) ?? [];
+        $route = $this->route($request);
 
         $handle = curl_init();
         if (!$handle instanceof CurlHandle) {
@@ -404,14 +435,7 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
         }
 
         $transfer = new Transfer($handle, $request, $this->streamFactory->createStream(''));
-        $this->applyRequest(
-            $handle,
-            $request,
-            $resolvePins,
-            $transfer->body,
-            $transfer->statusLine,
-            $transfer->headers,
-        );
+        $this->applyRequest($transfer, $route);
 
         return $transfer;
     }
@@ -429,14 +453,14 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
         // mixed-typed by-ref out-param) needed (POLICY-05).
         $errno = curl_errno($transfer->handle);
         if ($errno !== CURLE_OK) {
-            throw $this->mapCurlError($transfer->request, $errno, curl_error($transfer->handle));
+            throw TransferErrors::ofCurl($transfer->request, $errno, curl_error($transfer->handle));
         }
 
         if ($transfer->statusLine === '') {
             throw new RequestException($transfer->request, 'No HTTP status line received from the remote endpoint.');
         }
 
-        return $this->buildResponse($transfer->statusLine, $transfer->headers, $transfer->body);
+        return ResponseHead::build($this->responseFactory, $transfer->statusLine, $transfer->headers, $transfer->body);
     }
 
     /**
@@ -446,7 +470,7 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
     private function outcomeOf(Transfer $transfer, int $status): ResponseInterface|ClientExceptionInterface
     {
         if ($status !== CURLM_OK) {
-            return $this->mapMultiError($transfer->request, $status);
+            return TransferErrors::ofMulti($transfer->request, $status);
         }
 
         try {
@@ -529,28 +553,59 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
     }
 
     /**
-     * @param list<string>                $resolvePins SEC-02 `CURLOPT_RESOLVE` pins (`host:port:ip`).
-     * @param array<string, list<string>> $headers
+     * Where the transfer goes, once the method is known to be a token: the URL built around the request's canonical host and, with a guard, the
+     * SEC-02 `CURLOPT_RESOLVE` pins for that same host. One {@see OutboundTarget} feeds both, so the host
+     * the guard checks is the host cURL contacts.
+     *
+     * @return array{url: string, pins: list<string>}
+     *
+     * @throws RequestException When the request cannot be handed to cURL as it is checked.
+     * @throws \Waffle\Commons\HttpClient\Exception\SsrfException When the guard rejects the target host.
      */
-    private function applyRequest(
-        CurlHandle $handle,
-        RequestInterface $request,
-        array $resolvePins,
-        StreamInterface $body,
-        string &$statusLine,
-        array &$headers,
-    ): void {
+    private function route(RequestInterface $request): array
+    {
+        // The method goes out on the request line as it is: whatever PSR-7 library built the request, it
+        // must be a token.
+        if (preg_match(self::METHOD_PATTERN, $request->getMethod()) !== 1) {
+            throw new RequestException($request, 'The request method is not a valid token.');
+        }
+
+        $target = OutboundTarget::of($request);
+
+        return ['url' => $target->url, 'pins' => $this->ssrfGuard?->resolvePins($request, $target) ?? []];
+    }
+
+    /**
+     * Configure `$transfer`'s handle for its request; libcurl fills the transfer's capture buffers.
+     *
+     * @param array{url: string, pins: list<string>} $route {@see self::route()}.
+     */
+    private function applyRequest(Transfer $transfer, array $route): void
+    {
+        $handle = $transfer->handle;
+        $request = $transfer->request;
+        $body = $transfer->body;
+        // The header callback writes the transfer's buffers by reference and never captures the transfer
+        // itself: the transfer holds the handle, so capturing it would make every handle a reference cycle
+        // that outlives the call until the cycle collector runs.
+        $statusLine = &$transfer->statusLine;
+        $headers = &$transfer->headers;
+
         // One framing for the whole message: the length below decides both the upload and the headers.
         $length = RequestFraming::bodyLength($request);
 
         $options = [
-            CURLOPT_URL => (string) $request->getUri(),
+            CURLOPT_URL => $route['url'],
             CURLOPT_CUSTOMREQUEST => $request->getMethod(),
             CURLOPT_HTTP_VERSION => $this->resolveHttpVersion($request->getProtocolVersion()),
             CURLOPT_HTTPHEADER => RequestFraming::headerLines($request, $length),
             CURLOPT_CONNECTTIMEOUT_MS => $this->timeouts->connectMs,
             CURLOPT_TIMEOUT_MS => $this->timeouts->totalMs,
             CURLOPT_NOSIGNAL => true,
+            // No proxy from the environment: the address dialled is the one the guard pinned.
+            CURLOPT_PROXY => $this->proxy,
+            // And no proxy bypass from the environment: a `no_proxy` there cannot route around the caller's proxy.
+            CURLOPT_NOPROXY => '',
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
             // SEC-03: hard-restrict scheme to http(s). Blocks SSRF pivots via
@@ -567,7 +622,7 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
                 &$statusLine,
                 &$headers,
             ): int {
-                return self::onHeader($line, $statusLine, $headers);
+                return ResponseHead::capture($line, $statusLine, $headers);
             },
             CURLOPT_WRITEFUNCTION => static function (CurlHandle $_handle, string $chunk) use ($body): int {
                 return $body->write($chunk);
@@ -576,8 +631,8 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
 
         // SEC-02: pin the validated IP(s) so the transport connects to exactly
         // the address the guard vetted — closing the DNS-rebinding / TOCTOU gap.
-        if ($resolvePins !== []) {
-            $options[CURLOPT_RESOLVE] = $resolvePins;
+        if ($route['pins'] !== []) {
+            $options[CURLOPT_RESOLVE] = $route['pins'];
         }
 
         curl_setopt_array($handle, $options);
@@ -631,74 +686,6 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
         }
     }
 
-    /**
-     * Header callback invoked by libcurl, one line at a time.
-     *
-     * @param array<string, list<string>> $headers
-     */
-    private static function onHeader(string $line, string &$statusLine, array &$headers): int
-    {
-        $length = strlen($line);
-        $trimmed = rtrim($line, "\r\n");
-
-        if ($trimmed === '') {
-            return $length;
-        }
-
-        if (str_starts_with($trimmed, 'HTTP/')) {
-            $statusLine = $trimmed;
-            $headers = [];
-            return $length;
-        }
-
-        $colon = strpos($trimmed, ':');
-        if ($colon === false) {
-            return $length;
-        }
-
-        $name = strtolower(mb_trim(substr($trimmed, 0, $colon)));
-        $value = mb_trim(substr($trimmed, $colon + 1));
-
-        $headers[$name] ??= [];
-        $headers[$name][] = $value;
-
-        return $length;
-    }
-
-    /**
-     * @param array<string, list<string>> $headers
-     */
-    private function buildResponse(string $statusLine, array $headers, StreamInterface $body): ResponseInterface
-    {
-        [$protocolVersion, $statusCode, $reason] = $this->parseStatusLine($statusLine);
-
-        $response = $this->responseFactory->createResponse($statusCode, $reason)->withProtocolVersion($protocolVersion);
-
-        foreach ($headers as $name => $values) {
-            foreach ($values as $value) {
-                $response = $response->withAddedHeader($name, $value);
-            }
-        }
-
-        $body->rewind();
-
-        return $response->withBody($body);
-    }
-
-    /**
-     * @return array{0: string, 1: int, 2: string}
-     */
-    private function parseStatusLine(string $line): array
-    {
-        $parts = explode(' ', $line, 3);
-        $protocol = $parts[0];
-        $version = str_starts_with($protocol, 'HTTP/') ? substr($protocol, 5) : '1.1';
-        $code = (int) ($parts[1] ?? 0);
-        $reason = $parts[2] ?? '';
-
-        return [$version, $code, $reason];
-    }
-
     private function resolveHttpVersion(string $protocolVersion): int
     {
         return match ($protocolVersion) {
@@ -706,42 +693,5 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
             '2.0', '2' => CURL_HTTP_VERSION_2_0,
             default => CURL_HTTP_VERSION_1_1,
         };
-    }
-
-    private function mapCurlError(RequestInterface $request, int $errno, string $message): HttpClientException
-    {
-        $networkErrnos = [
-            CURLE_COULDNT_RESOLVE_PROXY,
-            CURLE_COULDNT_RESOLVE_HOST,
-            CURLE_COULDNT_CONNECT,
-            CURLE_OPERATION_TIMEOUTED,
-            CURLE_SSL_CONNECT_ERROR,
-            CURLE_GOT_NOTHING,
-            CURLE_SEND_ERROR,
-            CURLE_RECV_ERROR,
-            CURLE_PARTIAL_FILE,
-        ];
-
-        $description = $message !== '' ? $message : 'cURL error #' . $errno;
-
-        if (in_array($errno, $networkErrnos, true)) {
-            return new NetworkException($request, $description, $errno);
-        }
-
-        return new RequestException($request, $description, $errno);
-    }
-
-    /**
-     * Map a non-OK `curl_multi_exec()` terminal status to a transport-layer
-     * failure. A `CURLM_*` code means the multi loop itself broke down (out of
-     * memory, bad handle, internal error) — there is no usable per-handle result,
-     * so the whole batch fails as a {@see NetworkException} rather than being read
-     * as if the transfers had completed (ASYNC02-01).
-     */
-    private function mapMultiError(RequestInterface $request, int $status): NetworkException
-    {
-        $message = curl_multi_strerror($status) ?? 'cURL multi handle failure #' . $status;
-
-        return new NetworkException($request, $message, CURLE_RECV_ERROR);
     }
 }
