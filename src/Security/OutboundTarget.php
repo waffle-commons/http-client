@@ -7,6 +7,7 @@ namespace Waffle\Commons\HttpClient\Security;
 use Psr\Http\Message\RequestInterface;
 use Waffle\Commons\HttpClient\Exception\RequestException;
 use Waffle\Commons\Utils\Http\DefaultPort;
+use Waffle\Commons\Utils\Http\NumericHost;
 
 /**
  * The target of one outbound request, with its host in one canonical form.
@@ -30,9 +31,6 @@ final readonly class OutboundTarget
 
     /** A host name as it is handed to cURL: lowercase ASCII letters, digits, `.`, `-` and `_`. */
     private const string NAME = '~^[a-z0-9._-]+$~D';
-
-    /** A last label that reads as a number: cURL would take the whole host for an IPv4 address. */
-    private const string NUMERIC_TAIL = '~(?:^|\.)(?:0x[0-9a-f]*|[0-9]+)\.?$~D';
 
     private const string NON_ASCII = '~[\x80-\xFF]~';
 
@@ -146,12 +144,12 @@ final readonly class OutboundTarget
             throw self::invalidHost($request);
         }
 
-        $isLiteral = filter_var($name, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false;
-        if (!$isLiteral && preg_match(self::NUMERIC_TAIL, $name) === 1) {
+        // cURL would take the whole host for an IPv4 address that its text does not show.
+        if (NumericHost::isShorthand($name)) {
             throw self::invalidHost($request);
         }
 
-        return [$name, $name, $isLiteral];
+        return [$name, $name, filter_var($name, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false];
     }
 
     /**

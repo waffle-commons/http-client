@@ -28,6 +28,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - M-http-07: a request's cURL handle, and the request it carries, are freed when the call returns again, not at the next garbage collection; the persistent handle no longer keeps the previous request.
 
 ### Changed
+- `Resilience\Settlement` is marked `@internal`: call `SettlingClientInterface::settleRequests()`, which the client and its decorators implement.
 - The client span's `url.full` holds the scheme, host and port, and the target as the logs write it (utils' `LoggedRequestTarget`: the path and the query's names).
 - **The 0.1.0-beta8 HTTP-client contracts (FRZ-01).** `Promise` keeps its rejection callbacks as `callable(ClientExceptionInterface): void`, the contract's type (D-111). A `RetryPolicy` now refuses a budget above 120 000 ms, a delay above 60 000 ms or more than 10 attempts, and a base delay above its cap or a cap above its budget, at construction (D-112): a policy built from configuration fails there, not in `RetryingClient`.
 - Migration: the SSRF guard is on by default. Pass `ssrfGuard: null` to opt out, or an `SsrfGuard` with an allow-list for private upstreams.
@@ -42,7 +43,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - M-http-05: `Client::CONNECT_TIMEOUT_MS` and `Client::TIMEOUT_MS`, which the client no longer reads, are `#[\Deprecated]`; use `TimeoutPolicy::DEFAULT_CONNECT_MS` and `TimeoutPolicy::DEFAULT_TOTAL_MS`.
 - M-http-07: `Client` reads the response head and maps transfer failures through two internal classes, `ResponseHead` and `TransferErrors`, and every path configures its handle from one `Transfer`; behaviour is unchanged.
 - M-http-20: the scheme-to-default-port rule lives in one place, which the SSRF pin and the circuit key share; the circuit key reads the scheme case-insensitively, as the transport does.
-- A numeric IPv4 shorthand host (such as `127.1`) is refused as an outbound target, even without an SSRF guard.
+- A numeric IPv4 shorthand host (such as `127.1`) is refused as an outbound target, even without an SSRF guard, by the rule `waffle-commons/http` applies to a `Uri` (utils' `Http\NumericHost`).
 
 ## [0.1.0-beta7] — 2026-11
 
