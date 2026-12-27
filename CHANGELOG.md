@@ -20,6 +20,9 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-A06-03 (MEDIUM, http-client).
 - S-A10-02 (LOW, http-client).
 - S-A03-04 (LOW, http-client).
+- Second audit, S-A01-01 (MEDIUM, http-client): the client span's `url.full` holds the scheme, host, port, path and
+  query names, never the user-info nor a query value.
+- Second audit, M-http-06 (LOW, http-client): `Client::withProxy()` marks its URL `#[\SensitiveParameter]`.
 
 ### Fixed
 - M-http-18: `Client` refuses a request whose method is not an RFC 9110 token with a `RequestException`, before any transfer, whatever PSR-7 library built the request.

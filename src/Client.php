@@ -13,6 +13,7 @@ use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\StreamFactoryInterface;
+use Psr\Http\Message\UriInterface;
 use Throwable;
 use Waffle\Commons\Contracts\HttpClient\ConcurrentClientInterface;
 use Waffle\Commons\Contracts\HttpClient\PromiseInterface;
@@ -30,6 +31,7 @@ use Waffle\Commons\HttpClient\Exception\RequestException;
 use Waffle\Commons\HttpClient\Promise\Promise;
 use Waffle\Commons\HttpClient\Security\OutboundTarget;
 use Waffle\Commons\HttpClient\Security\SsrfGuard;
+use Waffle\Commons\Utils\Http\LoggedRequestTarget;
 
 /**
  * High-performance PSR-18 HTTP client tuned for FrankenPHP resident-worker proxying.
@@ -162,16 +164,17 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
      * `http://egress:3128`); an empty string restores the default, no proxy at all. The proxy
      * resolves the target name itself, so the SSRF guard still vets the host but its
      * `CURLOPT_RESOLVE` pin does not bind the address the proxy connects to: the proxy must
-     * enforce its own egress policy.
+     * enforce its own egress policy. The URL may carry the proxy's credentials, so a stack trace never shows it.
      */
-    public function withProxy(string $proxy): self
+    public function withProxy(#[\SensitiveParameter] string $proxy): self
     {
         return clone($this, ['proxy' => $proxy]);
     }
 
     /**
      * Wraps the transfer in a CLIENT span and injects W3C trace context onto the
-     * outbound request, so a distributed trace continues across the service boundary.
+     * outbound request, so a distributed trace continues across the service boundary. The span leaves the process,
+     * so its `url.full` holds neither the user-info nor a query value (S-A01-01).
      */
     #[\Override]
     #[WorkerSafe(
@@ -181,7 +184,7 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
     {
         $span = $this->tracer->startSpan('http.client.request', SpanKind::Client);
         $span->setAttribute('http.request.method', $request->getMethod());
-        $span->setAttribute('url.full', (string) $request->getUri());
+        $span->setAttribute('url.full', self::tracedUrl($request->getUri()));
 
         try {
             $response = $this->send($this->injectTraceContext($request));
@@ -196,6 +199,20 @@ final readonly class Client implements ClientInterface, ConcurrentClientInterfac
         } finally {
             $span->end();
         }
+    }
+
+    /** The target as a log line records it: its query's names only, and never `(string) $uri`, which prints the user-info. */
+    private static function tracedUrl(UriInterface $uri): string
+    {
+        $port = $uri->getPort();
+
+        return (
+            $uri->getScheme()
+            . '://'
+            . $uri->getHost()
+            . ($port === null ? '' : ':' . $port)
+            . LoggedRequestTarget::of($uri->getPath(), $uri->getQuery())
+        );
     }
 
     /**
