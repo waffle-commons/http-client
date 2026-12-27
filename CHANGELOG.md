@@ -20,15 +20,15 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-A06-03 (MEDIUM, http-client).
 - S-A10-02 (LOW, http-client).
 - S-A03-04 (LOW, http-client).
-- Second audit, S-A01-01 (MEDIUM, http-client): the client span's `url.full` holds the scheme, host, port, path and
-  query names, never the user-info nor a query value.
-- Second audit, M-http-06 (LOW, http-client): `Client::withProxy()` marks its URL `#[\SensitiveParameter]`.
+- Second audit, S-A01-01 (MEDIUM, http-client).
+- Second audit, M-http-06 (LOW, http-client).
 
 ### Fixed
 - M-http-18: `Client` refuses a request whose method is not an RFC 9110 token with a `RequestException`, before any transfer, whatever PSR-7 library built the request.
 - M-http-07: a request's cURL handle, and the request it carries, are freed when the call returns again, not at the next garbage collection; the persistent handle no longer keeps the previous request.
 
 ### Changed
+- The client span's `url.full` holds the scheme, host and port, and the target as the logs write it (utils' `LoggedRequestTarget`: the path and the query's names).
 - **The 0.1.0-beta8 HTTP-client contracts (FRZ-01).** `Promise` keeps its rejection callbacks as `callable(ClientExceptionInterface): void`, the contract's type (D-111). A `RetryPolicy` now refuses a budget above 120 000 ms, a delay above 60 000 ms or more than 10 attempts, and a base delay above its cap or a cap above its budget, at construction (D-112): a policy built from configuration fails there, not in `RetryingClient`.
 - Migration: the SSRF guard is on by default. Pass `ssrfGuard: null` to opt out, or an `SsrfGuard` with an allow-list for private upstreams.
 - Migration: proxy settings from the environment are ignored. Use `Client::withProxy()`.
