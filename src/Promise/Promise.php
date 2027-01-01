@@ -8,7 +8,6 @@ use Closure;
 use IgorPhp\IgorBundle\Attribute\WorkerSafe;
 use Psr\Http\Client\ClientExceptionInterface;
 use Psr\Http\Message\ResponseInterface;
-use Throwable;
 use Waffle\Commons\Contracts\HttpClient\Enum\PromiseState;
 use Waffle\Commons\Contracts\HttpClient\PromiseInterface;
 
@@ -52,7 +51,7 @@ final class Promise implements PromiseInterface
     /** @var list<callable(ResponseInterface): void> */
     private array $onFulfilled = [];
 
-    /** @var list<callable(Throwable): void> */
+    /** @var list<callable(ClientExceptionInterface): void> */
     private array $onRejected = [];
 
     /** Whether {@see $cleanup} has already run, so it fires at most once. */
@@ -172,8 +171,7 @@ final class Promise implements PromiseInterface
         $this->error = $error;
         $this->state = PromiseState::Rejected;
 
-        // Every ClientExceptionInterface is a \Throwable, matching the contract's
-        // `callable(Throwable): void` rejection-callback signature.
+        // The contract's rejection callback takes the ClientExceptionInterface itself (D-111).
         foreach ($this->onRejected as $callback) {
             $callback($error);
         }

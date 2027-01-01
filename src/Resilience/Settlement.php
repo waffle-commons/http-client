@@ -19,6 +19,9 @@ use Waffle\Commons\HttpClient\Promise\Promise;
  * policy sends again only what failed.
  *
  * Pure and stateless: every outcome lives in the arrays it returns.
+ *
+ * @internal Shared by {@see RetryingClient} and {@see CircuitBreakerClient}; call
+ *           {@see SettlingClientInterface::settleRequests()} instead.
  */
 final class Settlement
 {

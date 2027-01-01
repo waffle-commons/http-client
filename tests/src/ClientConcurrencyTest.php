@@ -13,9 +13,11 @@ use Waffle\Commons\HttpClient\Exception\HttpClientException;
 use Waffle\Commons\HttpClient\Exception\NetworkException;
 use Waffle\Commons\HttpClient\Exception\RequestException;
 use Waffle\Commons\HttpClient\Exception\SsrfException;
+use Waffle\Commons\HttpClient\ResponseHead;
 use Waffle\Commons\HttpClient\Security\HostResolverInterface;
 use Waffle\Commons\HttpClient\Security\SsrfGuard;
 use Waffle\Commons\HttpClient\Transfer;
+use Waffle\Commons\HttpClient\TransferErrors;
 
 /**
  * Exercises the ASYNC-02 concurrent fan-out ({@see Client::sendRequests()}) and
@@ -23,6 +25,8 @@ use Waffle\Commons\HttpClient\Transfer;
  * multi-transfer harness.
  */
 #[CoversClass(Client::class)]
+#[CoversClass(ResponseHead::class)]
+#[CoversClass(TransferErrors::class)]
 #[CoversClass(Transfer::class)]
 final class ClientConcurrencyTest extends ConcurrencyTestCase
 {
@@ -30,7 +34,7 @@ final class ClientConcurrencyTest extends ConcurrencyTestCase
     {
         // No transfer surface primed: an empty batch must short-circuit before
         // touching cURL at all.
-        $client = new Client($this->psr17, $this->psr17);
+        $client = new Client($this->psr17, $this->psr17, ssrfGuard: null);
 
         self::assertSame([], $client->sendRequests([]));
     }
@@ -42,7 +46,7 @@ final class ClientConcurrencyTest extends ConcurrencyTestCase
         $this->queueResponse(["HTTP/1.1 201 Created\r\n", "\r\n"], ['second-body']);
         $this->queueResponse(["HTTP/1.1 202 Accepted\r\n", "\r\n"], ['third-body']);
 
-        $client = new Client($this->psr17, $this->psr17);
+        $client = new Client($this->psr17, $this->psr17, ssrfGuard: null);
         $responses = $client->sendRequests([
             'alpha' => $this->psr17->createRequest('GET', 'https://a.example.com/'),
             'beta' => $this->psr17->createRequest('GET', 'https://b.example.com/'),
@@ -70,7 +74,7 @@ final class ClientConcurrencyTest extends ConcurrencyTestCase
         $this->primeMultiTransfer();
         $this->queueResponse(["HTTP/1.1 200 OK\r\n", "\r\n"], ['ok']);
 
-        $client = new Client($this->psr17, $this->psr17);
+        $client = new Client($this->psr17, $this->psr17, ssrfGuard: null);
         $body = '{"order":1}';
         $request = $this->psr17
             ->createRequest('POST', 'https://example.com/orders')
@@ -102,7 +106,7 @@ final class ClientConcurrencyTest extends ConcurrencyTestCase
         $this->queueResponse(["HTTP/1.1 200 OK\r\n", "\r\n"], ['ok']);
         $this->queueResponse([], [], CURLE_OPERATION_TIMEOUTED, 'Operation timed out');
 
-        $client = new Client($this->psr17, $this->psr17);
+        $client = new Client($this->psr17, $this->psr17, ssrfGuard: null);
         $requests = [
             $this->psr17->createRequest('GET', 'https://ok.example.com/'),
             $this->psr17->createRequest('GET', 'https://slow.example.com/'),
@@ -124,7 +128,7 @@ final class ClientConcurrencyTest extends ConcurrencyTestCase
         // Transfer succeeds at the transport layer but no status line is parsed.
         $this->queueResponse([], []);
 
-        $client = new Client($this->psr17, $this->psr17);
+        $client = new Client($this->psr17, $this->psr17, ssrfGuard: null);
         $request = $this->psr17->createRequest('GET', 'https://example.com/');
 
         try {
@@ -149,7 +153,7 @@ final class ClientConcurrencyTest extends ConcurrencyTestCase
             });
         $this->primeMultiTransferWithoutInit();
 
-        $client = new Client($this->psr17, $this->psr17);
+        $client = new Client($this->psr17, $this->psr17, ssrfGuard: null);
 
         $this->expectException(HttpClientException::class);
         $this->expectExceptionMessage('Failed to initialise a per-request cURL handle.');
@@ -217,7 +221,7 @@ final class ClientConcurrencyTest extends ConcurrencyTestCase
         $this->primeMultiTransfer();
         $this->queueResponse(["HTTP/1.1 200 OK\r\n", "\r\n"], ['ok']);
 
-        $client = new Client($this->psr17, $this->psr17);
+        $client = new Client($this->psr17, $this->psr17, ssrfGuard: null);
         $client->sendRequests([$this->psr17->createRequest('GET', 'https://example.com/')]);
 
         // No guard injected → no CURLOPT_RESOLVE pin is ever applied.
@@ -231,7 +235,7 @@ final class ClientConcurrencyTest extends ConcurrencyTestCase
     {
         $this->primeMultiTransfer();
 
-        self::assertSame([], new Client($this->psr17, $this->psr17)->settleRequests([]));
+        self::assertSame([], new Client($this->psr17, $this->psr17, ssrfGuard: null)->settleRequests([]));
     }
 
     public function testSettleRequestsSettlesEveryRequestWithoutThrowing(): void
@@ -248,7 +252,7 @@ final class ClientConcurrencyTest extends ConcurrencyTestCase
             9 => $this->psr17->createRequest('GET', 'https://d.example.com/'),
         ];
 
-        $outcomes = new Client($this->psr17, $this->psr17)->settleRequests($requests);
+        $outcomes = new Client($this->psr17, $this->psr17, ssrfGuard: null)->settleRequests($requests);
 
         // Every request settles, in the batch's key order: a failure no longer hides the others.
         self::assertSame(['ok', 'slow', 'mute', 9], array_keys($outcomes));
@@ -303,7 +307,7 @@ final class ClientConcurrencyTest extends ConcurrencyTestCase
             $this->psr17->createRequest('GET', 'https://b.example.com/'),
         ];
 
-        $outcomes = new Client($this->psr17, $this->psr17)->settleRequests($requests);
+        $outcomes = new Client($this->psr17, $this->psr17, ssrfGuard: null)->settleRequests($requests);
 
         foreach ($requests as $key => $request) {
             $outcome = $outcomes[$key] ?? null;
@@ -318,7 +322,7 @@ final class ClientConcurrencyTest extends ConcurrencyTestCase
         $this->primeMultiTransfer();
         $this->queueResponse(["HTTP/1.1 200 OK\r\n", "Content-Type: application/json\r\n", "\r\n"], ['{"ok":true}']);
 
-        $client = new Client($this->psr17, $this->psr17);
+        $client = new Client($this->psr17, $this->psr17, ssrfGuard: null);
         $promise = $client->promise($this->psr17->createRequest('GET', 'https://example.com/'));
 
         self::assertSame(PromiseState::Pending, $promise->state());
@@ -336,7 +340,7 @@ final class ClientConcurrencyTest extends ConcurrencyTestCase
         $this->primeMultiTransfer();
         $this->queueResponse(["HTTP/1.1 204 No Content\r\n", "\r\n"], []);
 
-        $client = new Client($this->psr17, $this->psr17);
+        $client = new Client($this->psr17, $this->psr17, ssrfGuard: null);
         $seen = null;
         $promise = $client
             ->promise($this->psr17->createRequest('GET', 'https://example.com/'))
@@ -354,7 +358,7 @@ final class ClientConcurrencyTest extends ConcurrencyTestCase
         $this->primeMultiTransfer();
         $this->queueResponse([], [], CURLE_COULDNT_CONNECT, 'Connection refused');
 
-        $client = new Client($this->psr17, $this->psr17);
+        $client = new Client($this->psr17, $this->psr17, ssrfGuard: null);
         $seenCode = null;
         $seenClass = null;
         $promise = $client
@@ -427,7 +431,7 @@ final class ClientConcurrencyTest extends ConcurrencyTestCase
         ];
 
         try {
-            $client = new Client($this->psr17, $this->psr17);
+            $client = new Client($this->psr17, $this->psr17, ssrfGuard: null);
             $client->sendRequests($requests);
             self::fail('Expected a NetworkException for the multi-loop failure.');
         } catch (NetworkException $exception) {
@@ -443,7 +447,7 @@ final class ClientConcurrencyTest extends ConcurrencyTestCase
         $this->primeMultiTransfer(CURLM_INTERNAL_ERROR);
         $request = $this->psr17->createRequest('GET', 'https://example.com/');
 
-        $client = new Client($this->psr17, $this->psr17);
+        $client = new Client($this->psr17, $this->psr17, ssrfGuard: null);
         $promise = $client->promise($request);
 
         try {
@@ -466,7 +470,7 @@ final class ClientConcurrencyTest extends ConcurrencyTestCase
         $this->scriptSelectReturns([-1]);
         $this->queueResponse(["HTTP/1.1 200 OK\r\n", "\r\n"], ['ok']);
 
-        $client = new Client($this->psr17, $this->psr17);
+        $client = new Client($this->psr17, $this->psr17, ssrfGuard: null);
         $responses = $client->sendRequests([$this->psr17->createRequest('GET', 'https://example.com/')]);
 
         self::assertSame(200, $this->responseAt($responses, 0)->getStatusCode());
@@ -484,7 +488,7 @@ final class ClientConcurrencyTest extends ConcurrencyTestCase
         // curl_multi_remove_handle / curl_multi_close to prove cleanup ran.
         $this->primeMultiTransfer();
 
-        $client = new Client($this->psr17, $this->psr17);
+        $client = new Client($this->psr17, $this->psr17, ssrfGuard: null);
         $promise = $client->promise($this->psr17->createRequest('GET', 'https://example.com/'));
         self::assertSame(PromiseState::Pending, $promise->state());
 

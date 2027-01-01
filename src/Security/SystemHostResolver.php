@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Waffle\Commons\HttpClient\Security;
 
+use Waffle\Commons\Utils\Error\ErrorCapture;
+
 /**
  * Default {@see HostResolverInterface} backed by the system resolver.
  *
@@ -47,8 +49,8 @@ final readonly class SystemHostResolver implements HostResolverInterface
     /**
      * Resolve the host's AAAA (IPv6) records.
      *
-     * `dns_get_record()` emits an `E_WARNING` on a transient/failed lookup; a
-     * scoped error handler keeps the fail-closed empty-result path clean without
+     * `dns_get_record()` emits an `E_WARNING` on a transient/failed lookup; utils'
+     * `ErrorCapture` keeps the fail-closed empty-result path clean without
      * resorting to the forbidden `@` silence operator. An unresolvable family
      * simply contributes no addresses.
      *
@@ -56,13 +58,7 @@ final readonly class SystemHostResolver implements HostResolverInterface
      */
     private function resolveIpv6(string $host): array
     {
-        set_error_handler(static fn(): bool => true);
-
-        try {
-            $records = dns_get_record($host, DNS_AAAA);
-        } finally {
-            restore_error_handler();
-        }
+        [$records] = ErrorCapture::run(static fn(): array|false => dns_get_record($host, DNS_AAAA));
 
         if ($records === false) {
             return [];

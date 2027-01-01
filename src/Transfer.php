@@ -9,14 +9,15 @@ use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\StreamInterface;
 
 /**
- * Mutable per-request transfer state for a concurrent / promise-driven request.
+ * Mutable per-request transfer state: the single-request path (over the persistent handle), the
+ * concurrent fan-out and the promise path.
  *
- * Bundles a dedicated easy {@see CurlHandle} with the buffers libcurl fills as
+ * Bundles the request's easy {@see CurlHandle} with the buffers libcurl fills as
  * the transfer progresses: the streamed response {@see $body}, the final HTTP
  * {@see $statusLine}, and the collected {@see $headers}. The status line and
  * header map are written by reference from the cURL header callback, so this
  * holder is deliberately *not* readonly. Instances live only for the duration
- * of one {@see Client::sendRequests()} / {@see Client::promise()} call and never
+ * of one {@see Client::sendRequest()}, {@see Client::sendRequests()} or {@see Client::promise()} call and never
  * outlive the request, so they introduce no resident cross-request state.
  *
  * @internal

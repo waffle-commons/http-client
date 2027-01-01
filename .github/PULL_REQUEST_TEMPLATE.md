@@ -24,7 +24,7 @@ Before submitting your pull request, please confirm every item below:
 - [ ] **Mago — formatter:** `composer formatter` produces no diff (`mago fmt` is idempotent on my changes).
 - [ ] **Mago — linter:** `composer linter` reports zero errors and zero warnings.
 - [ ] **Mago — analyzer:** `composer analyzer` reports zero errors. **No baseline file** (`mago-analyzer-baseline.toml`, `mago-linter-baseline.toml`) has been added, modified, or relied upon.
-- [ ] **Mago — guard:** `composer guard` (or `vendor/bin/mago guard`) reports `No issues found`. My changes do not violate the component's declared perimeter in `mago.toml`.
+- [ ] **Mago — guard:** `composer guard` reports `No issues found`. My changes do not violate the component's declared perimeter in `mago.toml`.
 - [ ] **PHPUnit 11+ tests:** `composer tests` is green. Coverage for new code keeps the component at `>= 95%` line coverage.
 - [ ] **FrankenPHP statelessness:** No `$_SESSION`, `$_SERVER`/`$_GET`/`$_POST` superglobals, `sys_get_temp_dir()`, or other process-global mutation has been introduced. PSR-7 `ServerRequest` is used end-to-end.
 - [ ] **Contracts-only dependencies:** This component's `composer.json require` still points only to `waffle-commons/contracts` (plus any explicitly approved additions). No new cross-component coupling.
